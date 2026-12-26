@@ -129,6 +129,8 @@ public final class HostQueryCodec {
     public static final int OP_MENU_SELECTABLE_RECIPES = 42;
     /** Common: atomically write a sandboxed UTF-8 {@code .json} file ({@code <= 1 MiB}) under {@code <gameDir>/config/<mod_id>/} (4-byte i32 result). */
     public static final int OP_FILES_WRITE_CONFIG = 43;
+    /** Client: read styled text runs of a message, HUD line, screen title, item, or entity (4-byte u32 total header). */
+    public static final int OP_CLIENT_TEXT = 44;
 
     /** Byte stride of one {@code (item_hash: u64, meta_id: u32, tab_hash: u64)} record in {@link #OP_CREATIVE_TAB_STACKS}. */
     public static final int CREATIVE_TAB_ENTRY_BYTES = 20;

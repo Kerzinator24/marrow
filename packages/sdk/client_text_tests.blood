@@ -1,0 +1,83 @@
+namespace marrow
+
+test "client_text_run_codec_and_sim_host" {
+    let runs: Vec<u8> = Vec.new<u8>()
+    encode_text_run(mut runs, "Coins: ", .None, 0u8, "")
+    encode_text_run(mut runs, "250", .Some(0xFFAA00u32), TOOLTIP_STYLE_BOLD, "example:icons")
+    let s: std.sync.Shared<std.sync.Mutex<SimState>> = sim_new()
+    sim_set_client_text(s, CLIENT_TEXT_SIDEBAR, 1u64, runs.view_of())
+    sim_set_client_text(s, CLIENT_TEXT_ENTITY, 0x1_0000_0007u64, runs.view_of())
+    sim_set_client_text(s, CLIENT_TEXT_INVENTORY_SLOT, 36u64, runs.view_of())
+    provide { SimHost(s) } {
+        let out: [u8; 128] = [0u8; 128]
+        let total: u32 = Ui.client_text(CLIENT_TEXT_SIDEBAR, 1u64, mut out)
+        assert total.to_u64() == runs.len()
+        let src: [u8] = out[0u64..total.to_u64()]
+        let .Some((a, next)) = decode_text_run_at(src, 0u64) else { assert false; return }
+        assert !a.has_color && a.font_len == 0u64 && a.style_flags == 0u8
+        assert std.bytes.eq(src[a.text_off..(a.text_off + a.text_len)], "Coins: ")
+        let .Some((b, end)) = decode_text_run_at(src, next) else { assert false; return }
+        assert b.has_color && b.rgb == 0xFFAA00u32 && b.style_flags == TOOLTIP_STYLE_BOLD
+        assert std.bytes.eq(src[b.font_off..(b.font_off + b.font_len)], "example:icons")
+        assert std.bytes.eq(src[b.text_off..(b.text_off + b.text_len)], "250")
+        assert end == total.to_u64()
+        assert decode_text_run_at(src, end) is .None
+        let bad: [u8; 128] = out
+        bad[next - 1u64] = 0xFFu8
+        assert decode_text_run_at(bad[0u64..next], 0u64) is .None
+        // Truncated and absent reads.
+        assert decode_text_run_at(src[0u64..(end - 1u64)], next) is .None
+        let small: [u8; 4] = [0u8; 4]
+        assert Ui.client_text(CLIENT_TEXT_SIDEBAR, 1u64, mut small) == total
+        assert Ui.client_text(CLIENT_TEXT_SIDEBAR, 2u64, mut out) == 0u32
+        assert Ui.client_text(CLIENT_TEXT_SOURCE_COUNT, 0u64, mut out) == 0u32
+        assert Ui.client_text(CLIENT_TEXT_ENTITY, 0x1_0000_0007u64, mut out) == total
+        assert Ui.client_text(CLIENT_TEXT_INVENTORY_SLOT, 36u64, mut out) == total
+    }
+    std.sync.Shared.with_mutex<SimState, ()>(s, |mut st: SimState| -> () {
+        st.host_caps_mask = abi_vtable.SVC_BIT_UI
+    })
+    provide { SimHost(s) } {
+        let out: [u8; 128] = [0u8; 128]
+        assert Ui.client_text(CLIENT_TEXT_ENTITY, 0x1_0000_0007u64, mut out) == 0u32
+        assert Ui.client_text(CLIENT_TEXT_INVENTORY_SLOT, 36u64, mut out) == 0u32
+        assert Ui.client_text(CLIENT_TEXT_SIDEBAR, 1u64, mut out) == runs.len().to_u32()
+    }
+    std.sync.Shared.release_mutex(move s)
+}
+
+test "client_text_reads_the_signed_in_account" {
+    let runs: Vec<u8> = Vec.new<u8>()
+    encode_text_run(mut runs, "Alex", .None, 0u8, "")
+    let s: std.sync.Shared<std.sync.Mutex<SimState>> = sim_new()
+    sim_set_client_text(s, CLIENT_TEXT_ACCOUNT, 0u64, runs.view_of())
+    std.sync.Shared.with_mutex<SimState, ()>(s, |mut st: SimState| -> () {
+        st.host_caps_mask = abi_vtable.SVC_BIT_UI
+    })
+    provide { SimHost(s) } {
+        let out: [u8; 64] = [0u8; 64]
+        assert Ui.client_text(CLIENT_TEXT_ACCOUNT, 0u64, mut out) == runs.len().to_u32()
+        assert Ui.client_text(CLIENT_TEXT_ACCOUNT, 2u64, mut out) == 0u32
+    }
+    std.sync.Shared.with_mutex<SimState, ()>(s, |mut st: SimState| -> () {
+        st.host_caps_mask = 0u64
+    })
+    provide { SimHost(s) } {
+        let out: [u8; 64] = [0u8; 64]
+        assert Ui.client_text(CLIENT_TEXT_ACCOUNT, 0u64, mut out) == 0u32
+    }
+    std.sync.Shared.release_mutex(move s)
+}
+
+test "client_text_copies_at_most_the_documented_prefix" {
+    let long: Vec<u8> = Vec.filled<u8>(CLIENT_TEXT_MAX_BYTES + 8u64, 7u8)
+    let s: std.sync.Shared<std.sync.Mutex<SimState>> = sim_new()
+    sim_set_client_text(s, CLIENT_TEXT_SCREEN_TITLE, 0u64, long.view_of())
+    provide { SimHost(s) } {
+        let out: Vec<u8> = Vec.filled<u8>(long.len(), 0u8)
+        assert Ui.client_text(CLIENT_TEXT_SCREEN_TITLE, 0u64, mut out.view_of_mut()) == long.len().to_u32()
+        assert out[CLIENT_TEXT_MAX_BYTES - 1u64] == 7u8
+        assert out[CLIENT_TEXT_MAX_BYTES] == 0u8
+    }
+    std.sync.Shared.release_mutex(move s)
+}
