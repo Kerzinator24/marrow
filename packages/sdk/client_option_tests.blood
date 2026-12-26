@@ -1,0 +1,53 @@
+namespace marrow
+
+test "client_option_reads_and_sets_simulated_options" {
+    let s: std.sync.Shared<std.sync.Mutex<SimState>> = sim_new()
+    sim_set_client_option(s, "enableVsync", CLIENT_OPTION_TOGGLE, 2u32, 1.0f64, "VSync: ON")
+    sim_set_client_option(s, "fov", CLIENT_OPTION_SLIDER, 0u32, 0.5f64, "FOV: 70")
+    sim_set_client_option(s, "hideLightningFlashes", CLIENT_OPTION_TOGGLE, 2u32, 1.0f64, "Hide Lightning Flashes: ON")
+    provide { SimHost(s) } {
+        let text: [u8; 4] = [0u8; 4]
+        let .Some(v) = Ui.client_option("enableVsync", .None, mut text) else { assert false; return }
+        assert v.kind == CLIENT_OPTION_TOGGLE && v.count == 2u32 && v.position == 1.0f64
+        assert v.text_len == 9u32
+        assert std.bytes.eq(text, "VSyn")
+        let .Some(off) = Ui.client_option("enableVsync", .Some(0.0f64), mut text) else { assert false; return }
+        assert off.position == 0.0f64
+        assert Ui.client_option("enableVsync", .Some(2.0f64), mut text) is .None
+        assert Ui.client_option("enableVsync", .Some(0.5f64), mut text) is .None
+        let .Some(f) = Ui.client_option("fov", .Some(0.25f64), mut text) else { assert false; return }
+        assert f.position == 0.25f64
+        assert Ui.client_option("fov", .Some(1.5f64), mut text) is .None
+        assert Ui.client_option("fov", .Some(0.0f64 / 0.0f64), mut text) is .None
+        assert Ui.client_option("missing", .None, mut text) is .None
+        assert Ui.client_option("", .None, mut text) is .None
+        // Mods can only read the photosensitivity option.
+        assert Ui.client_option("hideLightningFlashes", .Some(0.0f64), mut text) is .None
+        let .Some(flashes) = Ui.client_option("hideLightningFlashes", .None, mut text) else { assert false; return }
+        assert flashes.position == 1.0f64
+    }
+    std.sync.Shared.with_mutex<SimState, ()>(s, |mut st: SimState| -> () {
+        st.host_caps_mask = abi_vtable.SVC_BIT_UI
+    })
+    provide { SimHost(s) } {
+        let text: [u8; 4] = [0u8; 4]
+        assert Ui.client_option("fov", .Some(0.5f64), mut text) is .None
+        let .Some(f) = Ui.client_option("fov", .None, mut text) else { assert false; return }
+        assert f.position == 0.25f64
+    }
+    std.sync.Shared.release_mutex(move s)
+}
+
+test "client_option_codec_roundtrip" {
+    let req: [u8; 80] = [0u8; 80]
+    assert encode_client_option_req(mut req, "fov", .Some(0.25f64)) == 19u64
+    assert req[0u64] == 1u8
+    assert wire.get_f64_le(req, 8u64) == 0.25f64
+    assert std.bytes.eq(req[16u64..19u64], "fov")
+    assert encode_client_option_req(mut req, "", .None) == 0u64
+    let o: ClientOption = ClientOption { kind: CLIENT_OPTION_CHOICE, count: 3u32, position: 2.0f64, text_len: 7u32 }
+    let buf: [u8; 20] = [0u8; 20]
+    encode_client_option(mut buf, o)
+    assert decode_client_option(buf) == .Some(o)
+    assert decode_client_option(buf[0u64..19u64]) is .None
+}

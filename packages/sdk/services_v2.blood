@@ -1440,6 +1440,20 @@ pub shareable service Ui {
     /// Denied on `.Server` hooks, dedicated servers, and remote server-pushed mods not verified in
     /// the player's local baseline with `SVC_ERR_DENIED`.
     fn hide_client_message(seq: u64) -> bool
+    /// Reads, and with `.Some(position)` first sets, a vanilla client option by its `options.txt` name,
+    /// for example `fov`, `soundCategory_master`, or `modelPart_cape`. Copies the caption of its vanilla
+    /// button in the player's language ("FOV: 90") into `text`. See `ClientOption` for the value ranges.
+    ///
+    /// Returns `.None` without changing anything when the name is not one of the player-facing options,
+    /// or `position` is out of range or refused. Like `client_option_int_set`, it never sets
+    /// `hideLightningFlashes`. A change applies at once; `InputWrite.keybind_save` writes it to
+    /// `options.txt`. Changing `mipmapLevels`, `textureFiltering`, or `maxAnisotropyBit` reloads textures,
+    /// so set those when the player lets go of the slider.
+    ///
+    /// Setting also needs `.InputWrite`, and is denied with `SVC_ERR_DENIED` for remote server-pushed
+    /// mods not verified in the player's local baseline. Denied on `.Server` hooks and dedicated servers
+    /// with `SVC_ERR_DENIED`.
+    fn client_option(name: str, set: Option<f64>, mut text: [u8]) -> Option<ClientOption>
     /// Reads the active client boss bar at 0-based `index` (in display order, up to
     /// `BOSS_BAR_MAX_COUNT`), returning `(name_len, progress, color)` or `.None` when absent
     /// (and always `.None` on a dedicated server).

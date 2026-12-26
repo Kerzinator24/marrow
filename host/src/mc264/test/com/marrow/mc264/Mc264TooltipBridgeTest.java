@@ -240,7 +240,43 @@ public final class Mc264TooltipBridgeTest {
             checkEq(0, Mc264ClientText.encodeRuns(List.of()).totalBytes(), "empty lines -> 0");
             runHiddenMessageChecks();
             runScoreboardChecks(ct);
+            runClientOptionChecks(ct);
             return checks;
+        }
+
+        private static void runClientOptionChecks(Mc264ClientText ct) {
+            int op = HostQueryCodec.OP_CLIENT_OPTION;
+            byte[] req = new byte[Mc264ClientOptions.REQ_HDR_BYTES + 3];
+            byte[] out = new byte[64];
+            check(Mc264ClientOptions.isRequest(req), "option request with a name");
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, ct.handle(op, null, out), "options reject null in");
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, ct.handle(op, req, null), "options reject null out");
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, ct.handle(op, req, new byte[19]), "options reject short out");
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, ct.handle(op, new byte[Mc264ClientOptions.REQ_HDR_BYTES], out),
+                "options reject an empty name");
+            check(!Mc264ClientOptions.isRequest(new byte[Mc264ClientOptions.REQ_HDR_BYTES
+                + Mc264ClientOptions.NAME_MAX_BYTES + 1]), "options reject a long name");
+            for (int r = 0; r < 8; r++) {
+                byte[] bad = req.clone();
+                bad[r] = 2;
+                checkEq(HostQueryCodec.ERR_NOT_FOUND, ct.handle(op, bad, out), "options reject header byte " + r);
+            }
+            check(Mc264ClientOptions.accepts(Mc264ClientOptions.KIND_SLIDER, 0, 0.5), "slider accepts a fraction");
+            check(!Mc264ClientOptions.accepts(Mc264ClientOptions.KIND_SLIDER, 0, Double.NaN), "slider refuses NaN");
+            check(!Mc264ClientOptions.accepts(Mc264ClientOptions.KIND_SLIDER, 0, 1.01), "slider refuses more than 1");
+            check(Mc264ClientOptions.accepts(Mc264ClientOptions.KIND_CHOICE, 3, 2.0), "choice accepts its last index");
+            check(!Mc264ClientOptions.accepts(Mc264ClientOptions.KIND_CHOICE, 3, 3.0), "choice refuses past the end");
+            check(!Mc264ClientOptions.accepts(Mc264ClientOptions.KIND_TOGGLE, 2, 0.5), "toggle refuses a fraction");
+            check(!Mc264ClientOptions.isSettable("hideLightningFlashes"), "the photosensitivity option is read-only");
+            byte[] reply = new byte[22];
+            checkEq(22L, Mc264ClientOptions.reply(reply, Mc264ClientOptions.KIND_CHOICE, 3, 2.0, "caption"),
+                "a caption is cut to the buffer");
+            ByteBuffer b = ByteBuffer.wrap(reply).order(ByteOrder.LITTLE_ENDIAN);
+            checkEq(List.of(Mc264ClientOptions.KIND_CHOICE, 3, 2.0, 7),
+                List.of(b.getInt(), b.getInt(), b.getDouble(), b.getInt()), "option header with the full caption length");
+            checkEq("ca", new String(reply, 20, 2, StandardCharsets.UTF_8), "caption prefix");
+            checkEq(21L, Mc264ClientOptions.reply(new byte[22], Mc264ClientOptions.KIND_TOGGLE, 2, 1.0, "a\u00e9"),
+                "a caption is cut between characters");
         }
 
         private static void runScoreboardChecks(Mc264ClientText ct) {
@@ -386,6 +422,9 @@ public final class Mc264TooltipBridgeTest {
             }
 
             runScoreboardBoardChecks();
+            checkEq(net.minecraft.world.entity.player.PlayerModelPart.CAPE,
+                Mc264ClientOptions.modelPart("modelPart_cape"), "model parts use their options.txt name");
+            check(Mc264ClientOptions.modelPart("cape") == null, "model parts need the prefix");
 
             // 1. RGBA (0xRRGGBBAA) -> ARGB (0xAARRGGBB).
             checkEq(0xCC112233, Mc264TooltipBridge.rgbaToArgb(0x112233CC), "rgbaToArgb");

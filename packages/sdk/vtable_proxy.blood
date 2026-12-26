@@ -9110,6 +9110,20 @@ pub layer SimHost(s: std.sync.Shared<std.sync.Mutex<SimState>>):
             (st.host_caps_mask & abi_vtable.SVC_BIT_UI) != 0u64 && sim_hide_client_message_locked(mut st, seq)
         })
     }
+    fn client_option(name: str, set: Option<f64>, mut text: [u8]) -> Option<ClientOption> {
+        let (got, caption): (Option<ClientOption>, Vec<u8>) = std.sync.Shared.with_mutex<SimState, (Option<ClientOption>, Vec<u8>)>(s, |mut st: SimState| -> (Option<ClientOption>, Vec<u8>) {
+            let need: u64 = abi_vtable.SVC_BIT_UI | (if set is .Some(_) { abi_vtable.SVC_BIT_INPUT_WRITE } else { 0u64 })
+            if (st.host_caps_mask & need) != need { return (.None, Vec.new<u8>()) }
+            let tmp: Vec<u8> = Vec.filled<u8>(CLIENT_OPTION_TEXT_MAX_BYTES, 0u8)
+            let opt: Option<ClientOption> = sim_client_option_locked(mut st, name, set, mut tmp.view_of_mut())
+            (opt, move tmp)
+        })
+        let .Some(opt) = got else { return .None }
+        let len: u64 = opt.text_len.to_u64()
+        let n: u64 = if len < CLIENT_OPTION_TEXT_MAX_BYTES { len } else { CLIENT_OPTION_TEXT_MAX_BYTES }
+        let _n: u64 = copy_bytes_into(caption.view_of()[0u64..n], mut text)
+        .Some(opt)
+    }
     fn scoreboard(display_slot: u8, mut out: [u8]) -> u32 {
         if display_slot >= SCOREBOARD_SLOT_COUNT {
             return 0u32

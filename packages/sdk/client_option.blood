@@ -1,0 +1,129 @@
+namespace marrow
+
+// Vanilla client options (`Ui.client_option`).
+//
+// Request: `has_set: u8, zero: [u8; 7], set: f64, name`.
+// Reply: `kind: u8, zero: [u8; 3], count: u32, position: f64, text_len: u32, text`.
+
+/// `ClientOption.kind`: on or off, `position` is `0` or `1`.
+pub const CLIENT_OPTION_TOGGLE: u8 = 0u8
+/// `ClientOption.kind`: one of `count` choices, `position` is its 0-based index.
+pub const CLIENT_OPTION_CHOICE: u8 = 1u8
+/// `ClientOption.kind`: a slider, `position` is between `0` and `1`.
+pub const CLIENT_OPTION_SLIDER: u8 = 2u8
+
+/// Longest option name accepted by `Ui.client_option`.
+pub const CLIENT_OPTION_NAME_MAX_BYTES: u64 = 64u64
+/// Longest caption prefix that one `Ui.client_option` call copies.
+pub const CLIENT_OPTION_TEXT_MAX_BYTES: u64 = 1004u64
+/// Request size before the option name.
+pub const CLIENT_OPTION_REQ_HDR_BYTES: u64 = 16u64
+/// Reply size before the caption.
+pub const CLIENT_OPTION_HDR_BYTES: u64 = 20u64
+
+/// State of one vanilla client option.
+@derive(Copy, Eq)
+pub struct ClientOption {
+    /// `CLIENT_OPTION_*` control type.
+    pub kind: u8
+    /// Number of choices (`2` for a toggle, `0` for a slider).
+    pub count: u32
+    /// Current value in the range that `kind` describes.
+    pub position: f64
+    /// Full UTF-8 byte length of the caption.
+    pub text_len: u32
+}
+
+/// Returns whether an option of this `kind` and `count` accepts `position`.
+@budget(max_heap_allocs: 0)
+pub fn client_option_accepts(kind: u8, count: u32, position: f64) -> bool {
+    if !(position >= 0.0f64) { return false }
+    if kind == CLIENT_OPTION_SLIDER { return position <= 1.0f64 }
+    position < count.to_f64() && position == position.floor()
+}
+
+/// Encodes a request into `out` and returns its size, or `0` when `name` is empty or too long.
+@budget(max_heap_allocs: 0)
+pub fn encode_client_option_req(mut out: [u8], name: str, set: Option<f64>) -> u64 {
+    let nb: [u8] = name
+    let n: u64 = CLIENT_OPTION_REQ_HDR_BYTES + nb.len()
+    if nb.len() == 0u64 || nb.len() > CLIENT_OPTION_NAME_MAX_BYTES || out.len() < n { return 0u64 }
+    for i in 0u64..CLIENT_OPTION_REQ_HDR_BYTES { out[i] = 0u8 }
+    if set is .Some(v) {
+        out[0u64] = 1u8
+        wire.put_f64_le(mut out, 8u64, v)
+    }
+    let _n: u64 = copy_bytes_into(nb, mut out[CLIENT_OPTION_REQ_HDR_BYTES..n])
+    n
+}
+
+/// Decodes the fixed part of a reply, or `.None` when it is truncated.
+@budget(max_heap_allocs: 0)
+pub fn decode_client_option(src: [u8]) -> Option<ClientOption> {
+    if src.len() < CLIENT_OPTION_HDR_BYTES { return .None }
+    .Some(ClientOption {
+        kind: src[0u64],
+        count: wire.get_u32_le(src, 4u64),
+        position: wire.get_f64_le(src, 8u64),
+        text_len: wire.get_u32_le(src, 16u64),
+    })
+}
+
+/// Encodes the fixed part of a reply into the first `CLIENT_OPTION_HDR_BYTES` of `out`.
+@budget(max_heap_allocs: 0)
+pub fn encode_client_option(mut out: [u8], opt: ClientOption) {
+    wire.put_u32_le(mut out, 0u64, opt.kind.to_u32())
+    wire.put_u32_le(mut out, 4u64, opt.count)
+    wire.put_f64_le(mut out, 8u64, opt.position)
+    wire.put_u32_le(mut out, 16u64, opt.text_len)
+}
+
+/// One simulated client option.
+pub struct SimClientOption {
+    /// Option name as in `options.txt`.
+    pub name: str
+    /// Current state.
+    pub state: ClientOption
+    /// Caption, which the simulation leaves unchanged when a mod sets the option.
+    pub text: str
+}
+
+/// Adds or replaces the simulated option that `Ui.client_option(name, ..)` returns.
+pub fn sim_set_client_option_locked(mut st: SimState, name: str, kind: u8, count: u32, position: f64, text: str) {
+    let tb: [u8] = text
+    let state: ClientOption = ClientOption { kind, count, position, text_len: tb.len().to_u32() }
+    for i in 0u64..st.client_options.len() {
+        if st.client_options[i].name == name {
+            st.client_options[i].state = state
+            st.client_options[i].text = text.clone()
+            return
+        }
+    }
+    st.client_options.push(SimClientOption { name: name.clone(), state, text: text.clone() })
+}
+
+/// Adds or replaces the simulated option that `Ui.client_option(name, ..)` returns in `SimHost`.
+pub fn sim_set_client_option(s: std.sync.Shared<std.sync.Mutex<SimState>>, name: str, kind: u8, count: u32, position: f64, text: str) {
+    std.sync.Shared.with_mutex<SimState, ()>(s, |mut st: SimState| -> () {
+        sim_set_client_option_locked(mut st, name, kind, count, position, text)
+    })
+}
+
+/// Whether mods may set the option `name`. `hideLightningFlashes` protects photosensitive players.
+@budget(max_heap_allocs: 0)
+pub fn client_option_is_writable(name: str) -> bool { name != "hideLightningFlashes" }
+
+/// Applies `Ui.client_option` to the simulation and copies the caption into `text`.
+pub fn sim_client_option_locked(mut st: SimState, name: str, set: Option<f64>, mut text: [u8]) -> Option<ClientOption> {
+    for i in 0u64..st.client_options.len() {
+        if st.client_options[i].name != name { continue }
+        if set is .Some(v) {
+            let cur: ClientOption = st.client_options[i].state
+            if !client_option_is_writable(name) || !client_option_accepts(cur.kind, cur.count, v) { return .None }
+            st.client_options[i].state.position = v
+        }
+        let _n: u64 = copy_bytes_into(st.client_options[i].text, mut text)
+        return .Some(st.client_options[i].state)
+    }
+    .None
+}
