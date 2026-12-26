@@ -1,0 +1,56 @@
+namespace marrow
+
+// Player skin pixels (`Ui.player_skin`).
+//
+// Request: `uuid_hi: u64, uuid_lo: u64`. Reply: `model: u8` and the pixels.
+
+/// `Ui.player_skin` result: the player has no skin on this client yet, `rgba` is unchanged.
+pub const PLAYER_SKIN_NONE: u8 = 0u8
+/// `Ui.player_skin` result: a skin for the wide model with 4 pixel arms.
+pub const PLAYER_SKIN_WIDE: u8 = 1u8
+/// `Ui.player_skin` result: a skin for the slim model with 3 pixel arms.
+pub const PLAYER_SKIN_SLIM: u8 = 2u8
+/// Size of the pixels: `64 x 64` in RGBA8, rows from top to bottom.
+pub const PLAYER_SKIN_BYTES: u64 = 16384u64
+
+/// One simulated player skin.
+pub struct SimPlayerSkin {
+    /// High and low half of the player UUID.
+    pub uuid: (u64, u64)
+    /// `PLAYER_SKIN_WIDE` or `PLAYER_SKIN_SLIM`.
+    pub model: u8
+    /// `PLAYER_SKIN_BYTES` pixels.
+    pub rgba: Vec<u8>
+}
+
+/// Sets the skin that `Ui.player_skin(uuid_hi, uuid_lo, ..)` returns, filled with one RGBA color.
+pub fn sim_add_player_skin_locked(mut st: SimState, uuid_hi: u64, uuid_lo: u64, model: u8, color: [u8; 4]) {
+    let rgba: Vec<u8> = Vec.with_capacity<u8>(PLAYER_SKIN_BYTES)
+    for i in 0u64..PLAYER_SKIN_BYTES { rgba.push(color[i % 4u64]) }
+    for i in 0u64..st.player_skins.len() {
+        if st.player_skins[i].uuid == (uuid_hi, uuid_lo) {
+            st.player_skins[i].model = model
+            st.player_skins[i].rgba = move rgba
+            return
+        }
+    }
+    st.player_skins.push(SimPlayerSkin { uuid: (uuid_hi, uuid_lo), model, rgba: move rgba })
+}
+
+/// Sets the skin that `Ui.player_skin(uuid_hi, uuid_lo, ..)` returns in `SimHost`, filled with one RGBA color.
+pub fn sim_add_player_skin(s: std.sync.Shared<std.sync.Mutex<SimState>>, uuid_hi: u64, uuid_lo: u64, model: u8, color: [u8; 4]) {
+    std.sync.Shared.with_mutex<SimState, ()>(s, |mut st: SimState| -> () {
+        sim_add_player_skin_locked(mut st, uuid_hi, uuid_lo, model, color)
+    })
+}
+
+/// Copies a simulated skin into `rgba` and returns its model, or `PLAYER_SKIN_NONE`.
+pub fn sim_player_skin_read(st: SimState, uuid_hi: u64, uuid_lo: u64, mut rgba: [u8]) -> u8 {
+    for i in 0u64..st.player_skins.len() {
+        if st.player_skins[i].uuid == (uuid_hi, uuid_lo) {
+            let _n: u64 = copy_bytes_into(st.player_skins[i].rgba.view_of(), mut rgba)
+            return st.player_skins[i].model
+        }
+    }
+    PLAYER_SKIN_NONE
+}

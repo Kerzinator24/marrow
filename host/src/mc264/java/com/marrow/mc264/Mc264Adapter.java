@@ -1584,6 +1584,10 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
     boolean isBuiltinMarrowScreenOpen() {
         return marrowScreenOpen && activeMarrowScreenId >= ScreenMetaCodec.BUILTIN_SCREEN_MIN;
     }
+
+    /** Null on a dedicated server. */
+    Mc264ClientText styledText() { return styledText; }
+
     void beginSuspendForVanillaChild() { suspendedForVanillaChild = true; }
     void clearSuspendedMarrowScreen(Minecraft mc) {
         suspendedForVanillaChild = false;

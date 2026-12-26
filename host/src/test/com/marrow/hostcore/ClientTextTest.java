@@ -337,6 +337,53 @@ public final class ClientTextTest {
         check(calls.contains("com/marrow/mc264/Mc264ClientSession.reset"),
             "Mc264Adapter clears Mc264ClientSession on disconnect");
 
+        // Security bytecode audit for Ui.player_skin (Mc264PlayerSkins): vanilla's own lookups only.
+        Set<String> skinCalls = new HashSet<>();
+        Set<String> skinStrings = new HashSet<>();
+        try (DirectoryStream<Path> classes = Files.newDirectoryStream(dir, "Mc264PlayerSkins*.class")) {
+            for (Path file : classes) {
+                for (MethodModel method : ClassFile.of().parse(Files.readAllBytes(file)).methods()) {
+                    method.code().ifPresent(code -> {
+                        for (CodeElement element : code) {
+                            if (element instanceof InvokeInstruction call) {
+                                skinCalls.add(call.owner().asInternalName() + "." + call.name().stringValue());
+                            } else if (element instanceof java.lang.classfile.instruction.ConstantInstruction c
+                                && c.constantValue() instanceof String text) {
+                                skinStrings.add(text);
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        for (String required : List.of(
+            "net/minecraft/client/multiplayer/ClientPacketListener.getListedOnlinePlayers",
+            "net/minecraft/client/User.getProfileId",
+            "java/util/concurrent/CompletableFuture.isDone",
+            "java/util/concurrent/CompletableFuture.getNow",
+            "net/minecraft/client/Minecraft.schedule"
+        )) {
+            check(skinCalls.contains(required), "Mc264PlayerSkins calls " + required);
+        }
+        check(skinStrings.containsAll(Set.of("profileFuture", "profile", "createLookup")),
+            "Mc264PlayerSkins uses only the startup profile and SkinManager.createLookup handles");
+        for (String call : skinCalls) {
+            check(!call.startsWith("net/minecraft/world/item/component/ResolvableProfile")
+                && !call.startsWith("net/minecraft/client/renderer/PlayerSkinRenderCache")
+                && !call.startsWith("com/mojang/authlib/")
+                && !call.startsWith("java/net/")
+                && !call.startsWith("java/nio/file/")
+                && !call.startsWith("java/io/")
+                && !call.startsWith("java/lang/reflect/")
+                && !(call.startsWith("net/minecraft/client/User.") && !call.endsWith(".getProfileId"))
+                && !call.equals("net/minecraft/client/Minecraft.getGameProfile")
+                && !call.equals("net/minecraft/client/Minecraft.getProfileResult")
+                && !call.equals("java/util/concurrent/CompletableFuture.join")
+                && !call.equals("java/util/concurrent/CompletableFuture.get")
+                && !call.equals("java/util/concurrent/CompletableFuture.supplyAsync"),
+                "Mc264PlayerSkins never resolves profiles, waits, or opens files or connections: " + call);
+        }
+
         // Security, allowlist, and zero-reflection bytecode audit for Ui.client_option (Mc264ClientOptions).
         Set<String> optCalls = new HashSet<>();
         Set<String> optFieldRefs = new HashSet<>();
@@ -391,6 +438,7 @@ public final class ClientTextTest {
         check(HostQueryCodec.OP_HIDE_CLIENT_MESSAGE == 45, "OP_HIDE_CLIENT_MESSAGE == 45");
         check(HostQueryCodec.OP_SCOREBOARD == 46, "OP_SCOREBOARD == 46");
         check(HostQueryCodec.OP_CLIENT_OPTION == 47, "OP_CLIENT_OPTION == 47");
+        check(HostQueryCodec.OP_PLAYER_SKIN == 48, "OP_PLAYER_SKIN == 48");
         check(HostQueryCodec.CLIENT_TEXT_REQ_BYTES == 16, "CLIENT_TEXT_REQ_BYTES == 16");
         check(HostQueryCodec.CLIENT_TEXT_MAX_BYTES == 65_532, "CLIENT_TEXT_MAX_BYTES == 65532");
         check(4 + HostQueryCodec.CLIENT_TEXT_MAX_BYTES <= HostQueryCodec.MAX_BUFFER_BYTES,

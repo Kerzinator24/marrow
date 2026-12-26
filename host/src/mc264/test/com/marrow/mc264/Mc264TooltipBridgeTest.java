@@ -241,7 +241,109 @@ public final class Mc264TooltipBridgeTest {
             runHiddenMessageChecks();
             runScoreboardChecks(ct);
             runClientOptionChecks(ct);
+            runPlayerSkinChecks(ct);
             return checks;
+        }
+
+        private static void runPlayerSkinChecks(Mc264ClientText ct) {
+            int op = HostQueryCodec.OP_PLAYER_SKIN;
+            byte[] req = new byte[Mc264PlayerSkins.REQ_BYTES];
+            byte[] out = new byte[Mc264PlayerSkins.REPLY_BYTES];
+            check(Mc264PlayerSkins.isRequest(req, out), "skin: valid request");
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, ct.handle(op, null, out), "skin: reject null in");
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, ct.handle(op, req, null), "skin: reject null out");
+            for (int len : new int[] {0, 15, 17}) {
+                checkEq(HostQueryCodec.ERR_NOT_FOUND, ct.handle(op, new byte[len], out), "skin: reject request of " + len);
+            }
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, ct.handle(op, req, new byte[out.length - 1]), "skin: reject short out");
+
+            byte[] rgba = new byte[Mc264PlayerSkins.PIXEL_BYTES];
+            rgba[0] = 7;
+            rgba[rgba.length - 1] = 9;
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, Mc264PlayerSkins.reply(null, true, out), "skin: no pixels yet");
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, Mc264PlayerSkins.reply(new byte[0], true, out), "skin: failed copy");
+            checkEq(0, (int) out[0], "skin: nothing written without pixels");
+            checkEq((long) out.length, Mc264PlayerSkins.reply(rgba, true, out), "skin: reply length");
+            check(out[0] == Mc264PlayerSkins.MODEL_SLIM && out[1] == 7 && out[out.length - 1] == 9, "skin: slim reply");
+            Mc264PlayerSkins.reply(rgba, false, out);
+            checkEq(Mc264PlayerSkins.MODEL_WIDE, (int) out[0], "skin: wide reply");
+
+            // Only tab list players and the signed-in account; any other UUID starts nothing.
+            java.util.UUID account = new java.util.UUID(1L, 2L);
+            java.util.UUID other = new java.util.UUID(3L, 4L);
+            int[] ownReads = {0};
+            java.util.function.Supplier<String> own = () -> {
+                ownReads[0]++;
+                return "own";
+            };
+            check(Mc264PlayerSkins.select(other, null, account, own) == null, "skin: unknown uuid has no skin");
+            check(Mc264PlayerSkins.select(other, null, null, own) == null, "skin: no account");
+            checkEq("tab", Mc264PlayerSkins.select(other, () -> "tab", account, own), "skin: tab list player");
+            checkEq("tab", Mc264PlayerSkins.select(account, () -> "tab", account, own), "skin: tab list entry comes first");
+            checkEq(0, ownReads[0], "skin: own lookup untouched for other players");
+            checkEq("own", Mc264PlayerSkins.select(account, null, account, own), "skin: signed-in account");
+
+            // The profile is only read once it is done, and the lookup starts at most once.
+            int[] starts = {0};
+            java.util.function.Function<Object, java.util.function.Supplier<String>> start = result -> {
+                starts[0]++;
+                return () -> "skin of " + result;
+            };
+            java.util.concurrent.CompletableFuture<Object> profile = new java.util.concurrent.CompletableFuture<>();
+            Mc264PlayerSkins.OwnLookup<String> lookup = new Mc264PlayerSkins.OwnLookup<>();
+            check(lookup.get(null, start) == null && lookup.get(profile, start) == null, "skin: unfinished profile");
+            check(!profile.isDone(), "skin: reading does not complete the profile");
+            checkEq(0, starts[0], "skin: unfinished profile starts nothing");
+            profile.complete("me");
+            for (int i = 0; i < 3; i++) {
+                checkEq("skin of me", lookup.get(profile, start), "skin: finished profile");
+            }
+            checkEq(1, starts[0], "skin: repeated reads start one lookup");
+
+            Mc264PlayerSkins.OwnLookup<String> failed = new Mc264PlayerSkins.OwnLookup<>();
+            Mc264PlayerSkins.OwnLookup<String> missing = new Mc264PlayerSkins.OwnLookup<>();
+            Mc264PlayerSkins.OwnLookup<String> noLookup = new Mc264PlayerSkins.OwnLookup<>();
+            int[] nullStarts = {0};
+            for (int i = 0; i < 3; i++) {
+                check(failed.get(java.util.concurrent.CompletableFuture.failedFuture(new RuntimeException("offline")), start) == null,
+                    "skin: failed profile");
+                check(missing.get(java.util.concurrent.CompletableFuture.completedFuture(null), start) == null,
+                    "skin: missing profile");
+                check(noLookup.get(profile, result -> {
+                    nullStarts[0]++;
+                    return null;
+                }) == null, "skin: failed lookup");
+            }
+            checkEq(1, starts[0], "skin: failed and missing profiles start nothing");
+            checkEq(1, nullStarts[0], "skin: a failed lookup is not repeated");
+
+            // Bounded cache: one copy per texture, few in flight, and stale copies dropped after clear.
+            Mc264PlayerSkins.PixelCache<Integer> cache = new Mc264PlayerSkins.PixelCache<>();
+            for (int i = 0; i < Mc264PlayerSkins.MAX_IN_FLIGHT; i++) {
+                check(cache.begin(i) && !cache.begin(i), "skin: a copy starts once");
+            }
+            check(!cache.begin(100), "skin: copies in flight are bounded");
+            cache.finish(0, cache.generation(), rgba);
+            check(cache.get(0) == rgba && !cache.begin(0), "skin: a cached skin is not copied again");
+            check(cache.begin(100), "skin: a finished copy makes room");
+            int before = cache.generation();
+            cache.clear();
+            check(cache.get(0) == null && cache.begin(1), "skin: clear drops pixels and copies in flight");
+            cache.finish(1, before, rgba);
+            check(cache.get(1) == null, "skin: a copy from before clear is dropped");
+            cache.finish(1, cache.generation(), new byte[0]);
+            check(!cache.begin(1), "skin: a failed copy is not retried every frame");
+            for (int i = 0; i < Mc264PlayerSkins.MAX_CACHED; i++) {
+                cache.finish(200 + i, cache.generation(), rgba);
+            }
+            check(cache.get(1) == null && cache.get(200) == rgba, "skin: the least recently used skin is dropped");
+
+            // Disconnect and uninstall (clearMessages) and a resource reload all drop the pixels.
+            int g = ct.skins().generation();
+            ct.clearMessages();
+            checkEq(g + 1, ct.skins().generation(), "skin: clearMessages drops the pixels");
+            ct.onResourcesReloaded();
+            checkEq(g + 2, ct.skins().generation(), "skin: a resource reload drops the pixels");
         }
 
         private static void runClientOptionChecks(Mc264ClientText ct) {
@@ -510,6 +612,7 @@ public final class Mc264TooltipBridgeTest {
             }
 
             runScoreboardBoardChecks();
+            check(Mc264PlayerSkins.Vanilla.available(), "skin: 26.4.1 profile and SkinManager handles resolve");
             // Issue #1184: verify all PlayerModelPart and SoundSource keys match the explicit allowlist.
             for (net.minecraft.world.entity.player.PlayerModelPart part : net.minecraft.world.entity.player.PlayerModelPart.values()) {
                 String k = "modelPart_" + part.getId();
