@@ -11,6 +11,8 @@ import java.util.Objects;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.User;
+import net.minecraft.client.multiplayer.chat.GuiMessage;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
@@ -27,7 +29,7 @@ import net.minecraft.world.item.component.ItemLore;
 /**
  * Client-only {@link HostQueryCodec.Handler} for {@link HostQueryCodec#OP_CLIENT_TEXT} (op 44),
  * returning styled client text as packed little-endian {@code TextRunSpan} records and signed-in
- * account name/UUID (never tokens or session credentials).
+ * account name/UUID (never tokens or session credentials). Also handles per-message chat hiding.
  */
 final class Mc264ClientText implements HostQueryCodec.Handler {
     /** Source IDs matching {@code packages/sdk/client_text.blood}. */
@@ -50,6 +52,8 @@ final class Mc264ClientText implements HostQueryCodec.Handler {
     static final int MAX_VISITED_CODEPOINTS = 262_144;
     /** Matches {@code CLIENT_MESSAGE_RING_CAP} in {@code packages/sdk/services_v2.blood}. */
     static final int MESSAGE_CAP = 256;
+    /** Vanilla keeps at most this many chat messages. */
+    static final int CHAT_CAP = 100;
 
     private static final byte[] EMPTY_BYTES = new byte[0];
     private static final byte[] NEW_LINE_BYTES = new byte[] { '\n' };
@@ -61,11 +65,13 @@ final class Mc264ClientText implements HostQueryCodec.Handler {
      */
     record EncodedRuns(int totalBytes, byte[] bytes) {}
 
-    private record Message(long seq, Component text) {}
+    private record Message(long seq, Component text, GuiMessage chat, long order) {}
 
     private final Mc264Adapter adapter;
     private final Mc264PlayerTab playerTab;
     private final ArrayDeque<Message> messages = new ArrayDeque<>();
+    private final ArrayDeque<Message> hidden = new ArrayDeque<>();
+    private long chatCount;
     private List<Component> sidebar = List.of();
 
     Mc264ClientText(Mc264Adapter adapter, Mc264PlayerTab playerTab) {
@@ -74,14 +80,17 @@ final class Mc264ClientText implements HostQueryCodec.Handler {
     }
 
     /** Retains the unflattened {@link Component} of the displayed message published as {@code seq}. */
-    synchronized void retainMessage(long seq, Component text) {
+    synchronized void retainMessage(long seq, Component text, GuiMessage chat) {
         if (seq == 0L || text == null) {
             return;
         }
         if (messages.size() >= MESSAGE_CAP) {
             messages.removeFirst();
         }
-        messages.addLast(new Message(seq, text));
+        if (chat != null) {
+            chatCount++;
+        }
+        messages.addLast(new Message(seq, text, chat, chatCount));
     }
 
     /** Retains the unflattened title and entry components matching the published sidebar snapshot. */
@@ -96,9 +105,14 @@ final class Mc264ClientText implements HostQueryCodec.Handler {
     }
 
     synchronized Component message(long seq) {
+        Message m = retainedMessage(seq);
+        return m != null ? m.text : null;
+    }
+
+    private Message retainedMessage(long seq) {
         for (Message m : messages) {
             if (m.seq == seq) {
-                return m.text;
+                return m;
             }
         }
         return null;
@@ -108,8 +122,83 @@ final class Mc264ClientText implements HostQueryCodec.Handler {
         return index >= 0L && index < sidebar.size() ? sidebar.get((int) index) : null;
     }
 
+    /** Narrows vanilla's own chat visibility filter, so no message or client setting is modified. */
+    private boolean hide(Minecraft mc, long seq) {
+        if (mc.player == null || mc.gui == null || !markHidden(seq)) {
+            return false;
+        }
+        applyHidden(mc, mc.player);
+        return true;
+    }
+
+    synchronized boolean markHidden(long seq) {
+        Message m = retainedMessage(seq);
+        if (m == null || m.chat == null || !isInChatBox(m) || isHidden(m.chat)) {
+            return false;
+        }
+        hidden.removeIf(h -> !isInChatBox(h));
+        hidden.addLast(m);
+        return true;
+    }
+
+    /** Vanilla drops the oldest message from the chat box when a new one does not fit. */
+    private boolean isInChatBox(Message m) {
+        return chatCount - m.order < CHAT_CAP;
+    }
+
+    /** Clears hidden chat at disconnect and restores vanilla's filter at uninstall. */
+    void clearHidden(Minecraft mc) {
+        synchronized (this) {
+            chatCount = 0L;
+            if (hidden.isEmpty()) {
+                return;
+            }
+            hidden.clear();
+        }
+        if (mc != null) {
+            mc.execute(() -> {
+                if (mc.gui != null) {
+                    var filter = mc.player == null
+                        ? (java.util.function.Predicate<GuiMessage>) chat -> true
+                        : mc.player.chatAbilities().visibleMessagesFilter();
+                    mc.gui.hud.getChat().setVisibleMessageFilter(filter);
+                }
+            });
+        }
+    }
+
+    /** Reapplies the hidden messages after vanilla changes its filter. */
+    synchronized void applyHidden(Minecraft mc, LocalPlayer player) {
+        if (mc != null && mc.gui != null && player != null && !hidden.isEmpty()) {
+            mc.gui.hud.getChat().setVisibleMessageFilter(
+                player.chatAbilities().visibleMessagesFilter().and(chat -> !isHidden(chat)));
+        }
+    }
+
+    synchronized boolean isHidden(GuiMessage chat) {
+        for (Message h : hidden) {
+            if (h.chat == chat) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     public long handle(int op, byte[] in, byte[] out) {
+        if (op == HostQueryCodec.OP_HIDE_CLIENT_MESSAGE) {
+            if (in == null || out == null || in.length != Long.BYTES || out.length < 1) {
+                return HostQueryCodec.ERR_NOT_FOUND;
+            }
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || !mc.isSameThread()) {
+                return HostQueryCodec.ERR_NOT_FOUND;
+            }
+            long seq = Integer.toUnsignedLong(Mc264ServerMenu.le32(in, 0))
+                | ((long) Mc264ServerMenu.le32(in, 4) << 32);
+            out[0] = (byte) (hide(mc, seq) ? 1 : 0);
+            return 1L;
+        }
         if (op != HostQueryCodec.OP_CLIENT_TEXT
             || in == null || out == null
             || in.length != REQ_BYTES || out.length < 4

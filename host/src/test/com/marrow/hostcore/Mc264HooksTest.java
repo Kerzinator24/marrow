@@ -12132,6 +12132,9 @@ public final class Mc264HooksTest {
                         check(methodInvokes(patched, "aiStep", "()V")
                                 .contains(Mc264Hooks.ENTITY_TRAITS_CLIENT + ".onLocalPlayerAiStep"),
                             "patched 26.4.1 LocalPlayer.aiStep calls onLocalPlayerAiStep");
+                        check(methodInvokes(patched, "refreshChatAbilities", "()V")
+                                .contains(Mc264Hooks.ADAPTER + ".onChatAbilitiesRefreshed"),
+                            "patched 26.4.1 LocalPlayer.refreshChatAbilities calls onChatAbilitiesRefreshed");
                         check(Mc264Hooks.patchClass(internal, raw, true, resolver) == null,
                             "dedicated server skips patching 26.4.1 LocalPlayer");
                     } else if (Mc264Hooks.CLS_EQUIPMENT_LAYER_RENDERER.equals(internal)) {

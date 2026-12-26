@@ -24,6 +24,8 @@ import net.minecraft.core.component.DataComponentInitializers;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.client.multiplayer.chat.GuiMessage;
+import net.minecraft.client.multiplayer.chat.GuiMessageSource;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
@@ -198,11 +200,11 @@ public final class Mc264TooltipBridgeTest {
             check(tab.text(0L) == null && tab.text(1L) == null, "tab clear drops header/footer");
 
             Mc264ClientText ct = new Mc264ClientText(null, tab);
-            ct.retainMessage(0L, Component.literal("ignored"));
-            ct.retainMessage(1L, null);
+            ct.retainMessage(0L, Component.literal("ignored"), null);
+            ct.retainMessage(1L, null, null);
             check(ct.message(0L) == null && ct.message(1L) == null, "seq 0 and null text ignored");
             for (long seq = 1L; seq <= Mc264ClientText.MESSAGE_CAP + 1L; seq++) {
-                ct.retainMessage(seq, Component.literal("m" + seq));
+                ct.retainMessage(seq, Component.literal("m" + seq), null);
             }
             check(ct.message(1L) == null, "oldest message evicted past 256");
             checkEq("m2", ct.message(2L).getString(), "seq 2 retained");
@@ -231,7 +233,43 @@ public final class Mc264TooltipBridgeTest {
             req[0] = (byte) 0xFF;
             checkEq(HostQueryCodec.ERR_NOT_FOUND, ct.handle(HostQueryCodec.OP_CLIENT_TEXT, req, out), "reject source 255");
             checkEq(0, Mc264ClientText.encodeRuns(List.of()).totalBytes(), "empty lines -> 0");
+            hiddenMessages();
             return checks;
+        }
+
+        private static void hiddenMessages() {
+            Mc264ClientText text = new Mc264ClientText(null, null);
+            GuiMessage first = chat("first");
+            GuiMessage second = chat("second");
+            text.retainMessage(1L, first.content(), first);
+            text.retainMessage(2L, Component.literal("title"), null);
+            text.retainMessage(3L, second.content(), second);
+            checkEq(false, text.markHidden(2L), "a title is not in the chat box");
+            checkEq(false, text.markHidden(9L), "an unknown message is not in the chat box");
+            checkEq(true, text.markHidden(3L), "a chat message can be hidden");
+            checkEq(false, text.markHidden(3L), "a message is hidden once");
+            checkEq(true, text.isHidden(second) && !text.isHidden(first), "only that message is hidden");
+            for (int i = 0; i < Mc264ClientText.CHAT_CAP - 1; i++) {
+                GuiMessage more = chat("more");
+                text.retainMessage(10L + i, more.content(), more);
+            }
+            checkEq(false, text.markHidden(1L), "vanilla already dropped the oldest message");
+            checkEq(true, text.markHidden(10L), "a later message can be hidden");
+            checkEq(true, text.isHidden(second), "the last message in the chat box stays hidden");
+            text.clearMessages();
+            checkEq(true, text.isHidden(second), "messages stay hidden when no mod reads chat any more");
+            text.clearHidden(null);
+            checkEq(false, text.isHidden(second), "disconnect or uninstall drops hidden chat");
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, text.handle(HostQueryCodec.OP_HIDE_CLIENT_MESSAGE, null, new byte[1]),
+                "hide rejects null input");
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, text.handle(HostQueryCodec.OP_HIDE_CLIENT_MESSAGE, new byte[8], null),
+                "hide rejects null output");
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, text.handle(HostQueryCodec.OP_HIDE_CLIENT_MESSAGE, new byte[7], new byte[1]),
+                "hide rejects a short request");
+        }
+
+        private static GuiMessage chat(String text) {
+            return new GuiMessage(0, Component.literal(text), null, GuiMessageSource.SYSTEM_SERVER, null);
         }
     }
 

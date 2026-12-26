@@ -161,3 +161,20 @@ test "client_text_copies_at_most_max_bytes" {
         assert out[CLIENT_TEXT_MAX_BYTES] == 0u8
     }
 }
+
+test "hide_client_message_removes_only_shown_chat_messages" {
+    let s: std.sync.Shared<std.sync.Mutex<SimState>> = sim_new()
+    let chat: u64 = sim_push_client_message(s, MSG_KIND_SYSTEM, 0u64, 0u64, "+5 coins")
+    let bar: u64 = sim_push_client_message(s, MSG_KIND_ACTIONBAR, 0u64, 0u64, "100 HP")
+    provide { SimHost(s) } {
+        assert Ui.hide_client_message(chat)
+        assert !Ui.hide_client_message(chat)
+        assert !Ui.hide_client_message(bar)
+        assert !Ui.hide_client_message(0u64)
+        assert !Ui.hide_client_message(bar + 1u64)
+        // The message itself stays readable.
+        let buf: [u8; 32] = [0u8; 32]
+        assert Ui.client_message_next(chat - 1u64, mut buf) is .Some(_)
+    }
+    std.sync.Shared.release_mutex(move s)
+}

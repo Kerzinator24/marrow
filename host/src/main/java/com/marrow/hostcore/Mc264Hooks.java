@@ -4381,6 +4381,10 @@ public final class Mc264Hooks {
                 "()V",
                 ENTITY_TRAITS_CLIENT, "onLocalPlayerAiStep",
                 "(Lnet/minecraft/client/player/LocalPlayer;)V",
+                Arg.THIS),
+            // Replaces the chat filter that Ui.hide_client_message narrows.
+            Hook.tail("refreshChatAbilities", "()V",
+                ADAPTER, "onChatAbilitiesRefreshed", "(Lnet/minecraft/client/player/LocalPlayer;)V",
                 Arg.THIS)
         )),
         Map.entry(CLS_LIGHTMAP, List.of(

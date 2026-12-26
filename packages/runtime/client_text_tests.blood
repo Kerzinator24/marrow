@@ -76,6 +76,8 @@ test "client_text_dispatch_validates_caps_and_side_gates" {
         assert ct_t_call(bh, in_addr, out_addr, marrow.CLIENT_TEXT_MESSAGE, 3u64, 60u32, both, 16u32, 64u32) == abi_vtable.SVC_ERR_DENIED
         assert ct_t_call(bh, in_addr, out_addr, marrow.CLIENT_TEXT_ACCOUNT, 0u64, 60u32, both, 16u32, 64u32) == abi_vtable.SVC_ERR_DENIED
 
+        assert ct_t_hide(bh, in_addr, out_addr, 1u64, 8u32) == abi_vtable.SVC_ERR_DENIED
+
         // Denied on dedicated servers even when is_server_hook is false.
         let bx2: std.Box<HostBridge> = rt_box_take<HostBridge>(bh)
         let sl2: [HostBridge] = std.Box.view_of_mut<HostBridge>(mut bx2)
@@ -104,4 +106,35 @@ priv fn ct_t_call(
     wire.put_u64_le(mut req, 8u64, index)
     sys.SysC.msys_mem_write(in_addr, req)
     svc_dispatch_with_handles(abi_vtable.SVC_UI, caps, BMOD_SLOT_FLAG_ACTIVE, 0u64, 1u32, marrow.OP_UI_CLIENT_TEXT, in_addr, in_len, out_addr, out_cap, 0u64, bh)
+}
+
+test "hide_client_message_dispatch_hides_once" {
+    provide { sys.SysC, RtC } {
+        let in_addr: u64 = RtC.mrt_alloc_zero(64u64)
+        let out_addr: u64 = RtC.mrt_alloc_zero(64u64)
+        defer RtC.mrt_free(in_addr)
+        defer RtC.mrt_free(out_addr)
+        let b: HostBridge = HostBridge.new()
+        b.sim.host_caps_mask = abi_vtable.SVC_BIT_UI
+        let seq: u64 = marrow.sim_push_client_message_locked(mut b.sim, marrow.MSG_KIND_SYSTEM, 0u64, 0u64, "hello")
+        let bh: u64 = std.hot.box_new<std.Box<HostBridge>>(std.Box.new<HostBridge>(move b))
+        defer {
+            let _drop: std.Box<HostBridge> = std.hot.box_take<std.Box<HostBridge>>(bh)
+        }
+        let out: [u8; 1] = [0u8; 1]
+        assert ct_t_hide(bh, in_addr, out_addr, seq, 8u32) == 1i32
+        sys.SysC.msys_mem_copy(out_addr, mut out)
+        assert out[0u64] == 1u8
+        assert ct_t_hide(bh, in_addr, out_addr, seq, 8u32) == 1i32
+        sys.SysC.msys_mem_copy(out_addr, mut out)
+        assert out[0u64] == 0u8
+        assert ct_t_hide(bh, in_addr, out_addr, seq, 4u32) == abi_vtable.SVC_ERR_BAD_ARG
+    }
+}
+
+priv fn ct_t_hide(bh: u64, in_addr: u64, out_addr: u64, seq: u64, in_len: u32) -> i32 needs { sys.SysC } {
+    let req: [u8; 8] = [0u8; 8]
+    wire.put_u64_le(mut req, 0u64, seq)
+    sys.SysC.msys_mem_write(in_addr, req)
+    svc_dispatch_with_handles(abi_vtable.SVC_UI, abi_vtable.SVC_BIT_UI, BMOD_SLOT_FLAG_ACTIVE, 0u64, 1u32, marrow.OP_UI_HIDE_CLIENT_MESSAGE, in_addr, in_len, out_addr, 1u32, 0u64, bh)
 }

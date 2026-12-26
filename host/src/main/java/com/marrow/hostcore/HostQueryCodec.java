@@ -131,6 +131,8 @@ public final class HostQueryCodec {
     public static final int OP_FILES_WRITE_CONFIG = 43;
     /** Client: read styled text runs (or signed-in account name/UUID) for {@code Ui.client_text} (4-byte u32 total header). */
     public static final int OP_CLIENT_TEXT = 44;
+    /** Client: remove one displayed chat message by its {@code MHD1} sequence number (1-byte bool result). */
+    public static final int OP_HIDE_CLIENT_MESSAGE = 45;
 
     /** Request byte size for {@link #OP_CLIENT_TEXT}: {@code source: u8, zero: [u8; 3], want: u32, index: u64}. */
     public static final int CLIENT_TEXT_REQ_BYTES = 16;
