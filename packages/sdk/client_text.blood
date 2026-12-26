@@ -37,6 +37,15 @@ pub const CLIENT_TEXT_SOURCE_COUNT: u8 = 9u8
 pub const CLIENT_TEXT_MAX_BYTES: u64 = 65532u64
 /// Fixed header byte size before the font and text bytes of one encoded text run.
 pub const TEXT_RUN_HDR_BYTES: u64 = 12u64
+/// Most `Ui.hide_sidebar_chars` ranges in one frame.
+pub const SIDEBAR_HIDDEN_RANGES_MAX: u64 = 64u64
+
+/// Whether `Ui.hide_sidebar_chars` accepts `first..=last`: ordered Unicode code points.
+@budget(max_heap_allocs: 0)
+pub fn sidebar_char_range_valid(first: u32, last: u32) -> bool {
+    first <= last && last <= 0x10_FFFFu32
+}
+
 /// `Ui.client_text` request byte size: `source: u8, zero: [u8; 3], want: u32, index: u64`.
 pub const CLIENT_TEXT_REQ_BYTES: u64 = 16u64
 

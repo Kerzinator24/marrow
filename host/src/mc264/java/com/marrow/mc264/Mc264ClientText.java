@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -21,6 +22,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.StringDecomposer;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
@@ -39,8 +41,9 @@ import net.minecraft.world.scores.Scoreboard;
  * account name/UUID (never tokens or session credentials), and
  * {@link HostQueryCodec#OP_HIDE_CLIENT_MESSAGE} (op 45) for selective chat-box hiding, and
  * {@link HostQueryCodec#OP_SCOREBOARD} (op 46) for the scores of one display slot, and
- * {@link HostQueryCodec#OP_CLIENT_OPTION} (op 47) for allowlisted vanilla options (see {@link Mc264ClientOptions}), and
- * {@link HostQueryCodec#OP_PLAYER_SKIN} (op 48) for player skin pixels (see {@link Mc264PlayerSkins}).
+ * {@link HostQueryCodec#OP_CLIENT_OPTION} (op 47) for allowlisted vanilla options (see {@link Mc264ClientOptions}),
+ * {@link HostQueryCodec#OP_PLAYER_SKIN} (op 48) for player skin pixels (see {@link Mc264PlayerSkins}), and
+ * {@link HostQueryCodec#OP_HIDE_SIDEBAR_CHARS} (op 49) for per-frame sidebar character filtering.
  */
 final class Mc264ClientText implements HostQueryCodec.Handler {
     /** Source IDs matching {@code packages/sdk/client_text.blood}. */
@@ -67,6 +70,8 @@ final class Mc264ClientText implements HostQueryCodec.Handler {
     static final int MESSAGE_CAP = 256;
     /** Matches {@code ChatComponent.MAX_CHAT_HISTORY} in Minecraft 26.4.1. */
     static final int CHAT_CAP = 100;
+    /** Matches {@code SIDEBAR_HIDDEN_RANGES_MAX} in {@code packages/sdk/client_text.blood}. */
+    static final int SIDEBAR_HIDDEN_RANGES_MAX = 64;
 
     private static final byte[] EMPTY_BYTES = new byte[0];
     private static final byte[] NEW_LINE_BYTES = new byte[] { '\n' };
@@ -89,6 +94,11 @@ final class Mc264ClientText implements HostQueryCodec.Handler {
     private Predicate<GuiMessage> baseFilter;
     private List<Component> sidebar = List.of();
     private final Mc264PlayerSkins skins;
+    /** Inclusive code-point ranges as {@code first, last} pairs: active for this frame and queued for the next. */
+    private int[] sidebarHidden = new int[SIDEBAR_HIDDEN_RANGES_MAX * 2];
+    private int[] sidebarHiddenNext = new int[SIDEBAR_HIDDEN_RANGES_MAX * 2];
+    private int sidebarHiddenLen;
+    private int sidebarHiddenNextLen;
 
     Mc264ClientText(Mc264Adapter adapter, Mc264PlayerTab playerTab) {
         this.adapter = adapter;
@@ -135,6 +145,61 @@ final class Mc264ClientText implements HostQueryCodec.Handler {
     /** Releases cached skin state and any live GPU readback targets when on the render thread. */
     void closeSkins(boolean onRenderThread) {
         skins.close(onRenderThread);
+    }
+
+    /** Clears active and queued per-frame sidebar character filter ranges (on disconnect, level drop, close, or uninstall). */
+    synchronized void clearSidebarHidden() {
+        sidebarHiddenLen = 0;
+        sidebarHiddenNextLen = 0;
+    }
+
+    /** Promotes sidebar character ranges queued during the previous frame to active for the frame starting now. */
+    synchronized void beginFrame() {
+        int[] next = sidebarHiddenNext;
+        sidebarHiddenNext = sidebarHidden;
+        sidebarHidden = next;
+        sidebarHiddenLen = sidebarHiddenNextLen;
+        sidebarHiddenNextLen = 0;
+    }
+
+    synchronized boolean hideSidebarChars(int first, int last) {
+        if (first < 0 || first > last || last > Character.MAX_CODE_POINT
+            || sidebarHiddenNextLen + 2 > sidebarHiddenNext.length) {
+            return false;
+        }
+        sidebarHiddenNext[sidebarHiddenNextLen++] = first;
+        sidebarHiddenNext[sidebarHiddenNextLen++] = last;
+        return true;
+    }
+
+    synchronized boolean hidesSidebarChars() {
+        return sidebarHiddenLen > 0;
+    }
+
+    /** Returns {@code line} without the hidden sidebar characters of the active frame. */
+    FormattedCharSequence filterSidebarLine(FormattedCharSequence line) {
+        if (line == null) {
+            return FormattedCharSequence.EMPTY;
+        }
+        final int[] ranges;
+        synchronized (this) {
+            if (sidebarHiddenLen == 0) {
+                return line;
+            }
+            // Snapshot because GuiGraphicsExtractor draws after the next frame may swap ranges.
+            ranges = Arrays.copyOf(sidebarHidden, sidebarHiddenLen);
+        }
+        return sink -> line.accept((pos, style, codePoint) ->
+            isInRanges(ranges, codePoint) || sink.accept(pos, style, codePoint));
+    }
+
+    private static boolean isInRanges(int[] ranges, int codePoint) {
+        for (int i = 0; i < ranges.length; i += 2) {
+            if (codePoint >= ranges[i] && codePoint <= ranges[i + 1]) {
+                return true;
+            }
+        }
+        return false;
     }
 
     Mc264PlayerSkins skins() {
@@ -330,6 +395,19 @@ final class Mc264ClientText implements HostQueryCodec.Handler {
                 return HostQueryCodec.ERR_NOT_FOUND;
             }
             return skins.handle(mc, in, out);
+        }
+        if (op == HostQueryCodec.OP_HIDE_SIDEBAR_CHARS) {
+            if (in == null || out == null
+                || in.length != HostQueryCodec.HIDE_SIDEBAR_CHARS_REQ_BYTES
+                || out.length < 1) {
+                return HostQueryCodec.ERR_NOT_FOUND;
+            }
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || !mc.isSameThread()) {
+                return HostQueryCodec.ERR_NOT_FOUND;
+            }
+            out[0] = (byte) (hideSidebarChars(Mc264ServerMenu.le32(in, 0), Mc264ServerMenu.le32(in, 4)) ? 1 : 0);
+            return 1L;
         }
         if (op != HostQueryCodec.OP_CLIENT_TEXT
             || in == null || out == null

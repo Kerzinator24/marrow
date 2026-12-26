@@ -239,10 +239,71 @@ public final class Mc264TooltipBridgeTest {
             checkEq(HostQueryCodec.ERR_NOT_FOUND, ct.handle(HostQueryCodec.OP_CLIENT_TEXT, req, out), "reject source 255");
             checkEq(0, Mc264ClientText.encodeRuns(List.of()).totalBytes(), "empty lines -> 0");
             runHiddenMessageChecks();
+            runHideSidebarCharsChecks();
             runScoreboardChecks(ct);
             runClientOptionChecks(ct);
             runPlayerSkinChecks(ct);
             return checks;
+        }
+
+        private static void runHideSidebarCharsChecks() {
+            Mc264ClientText sidebar = new Mc264ClientText(null, null);
+            int op = HostQueryCodec.OP_HIDE_SIDEBAR_CHARS;
+            byte[] req = new byte[HostQueryCodec.HIDE_SIDEBAR_CHARS_REQ_BYTES];
+            byte[] out = new byte[1];
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, sidebar.handle(op, null, out), "sidebar-hide: reject null in");
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, sidebar.handle(op, req, null), "sidebar-hide: reject null out");
+            for (int len : new int[] {0, 7, 9}) {
+                checkEq(HostQueryCodec.ERR_NOT_FOUND, sidebar.handle(op, new byte[len], out),
+                    "sidebar-hide: reject request of " + len);
+            }
+            checkEq(HostQueryCodec.ERR_NOT_FOUND, sidebar.handle(op, req, new byte[0]), "sidebar-hide: reject short out");
+
+            check(sidebar.hideSidebarChars(0xE000, 0xE001), "sidebar-hide: valid range accepted");
+            check(sidebar.hideSidebarChars(0x1F600, 0x10FFFF), "sidebar-hide: supplementary range accepted");
+            check(!sidebar.hideSidebarChars(0xE001, 0xE000), "sidebar-hide: reversed range refused");
+            check(!sidebar.hideSidebarChars(-1, 0), "sidebar-hide: negative first refused");
+            check(!sidebar.hideSidebarChars(0, -1), "sidebar-hide: negative last refused");
+            check(!sidebar.hideSidebarChars(0xE000, Character.MAX_CODE_POINT + 1), "sidebar-hide: >MAX_CODE_POINT refused");
+            check(!sidebar.hidesSidebarChars(), "sidebar-hide: queued range waits for next frame");
+
+            net.minecraft.util.FormattedCharSequence passthrough =
+                net.minecraft.util.FormattedCharSequence.forward("ok", net.minecraft.network.chat.Style.EMPTY);
+            check(sidebar.filterSidebarLine(passthrough) == passthrough,
+                "sidebar-hide: inactive frame returns sequence unchanged");
+            check(sidebar.filterSidebarLine(null) == net.minecraft.util.FormattedCharSequence.EMPTY,
+                "sidebar-hide: null sequence returns EMPTY");
+
+            sidebar.beginFrame();
+            check(sidebar.hidesSidebarChars(), "sidebar-hide: beginFrame activates queued ranges");
+            net.minecraft.util.FormattedCharSequence line =
+                sidebar.filterSidebarLine(net.minecraft.util.FormattedCharSequence.forward("a\uE001b\uE002", net.minecraft.network.chat.Style.EMPTY));
+            net.minecraft.util.FormattedCharSequence supp = sidebar.filterSidebarLine(sink ->
+                sink.accept(0, net.minecraft.network.chat.Style.EMPTY, 'x')
+                    && sink.accept(1, net.minecraft.network.chat.Style.EMPTY, 0x1F600)
+                    && sink.accept(2, net.minecraft.network.chat.Style.EMPTY, 'y'));
+            // Next frame replaces active ranges; already-built sequences still filter with their snapshot.
+            sidebar.beginFrame();
+            check(!sidebar.hidesSidebarChars(), "sidebar-hide: ranges last one frame");
+            StringBuilder shown = new StringBuilder();
+            line.accept((pos, style, cp) -> shown.appendCodePoint(cp) != null);
+            checkEq("ab\uE002", shown.toString(), "sidebar-hide: hidden BMP chars omitted on deferred draw");
+            StringBuilder suppShown = new StringBuilder();
+            supp.accept((pos, style, cp) -> suppShown.appendCodePoint(cp) != null);
+            checkEq("xy", suppShown.toString(), "sidebar-hide: hidden supplementary chars omitted");
+
+            for (int i = 0; i < Mc264ClientText.SIDEBAR_HIDDEN_RANGES_MAX; i++) {
+                check(sidebar.hideSidebarChars(i, i), "sidebar-hide: range fits up to max");
+            }
+            check(!sidebar.hideSidebarChars(0, 0), "sidebar-hide: range count is bounded at 64");
+
+            // clearSidebarHidden clears both active and queued next-frame ranges.
+            sidebar.beginFrame();
+            check(sidebar.hideSidebarChars(0xE000, 0xE000), "sidebar-hide: queue range for next frame");
+            sidebar.clearSidebarHidden();
+            check(!sidebar.hidesSidebarChars(), "sidebar-hide: clearSidebarHidden drops active ranges");
+            sidebar.beginFrame();
+            check(!sidebar.hidesSidebarChars(), "sidebar-hide: clearSidebarHidden drops queued ranges");
         }
 
         private static void runPlayerSkinChecks(Mc264ClientText ct) {

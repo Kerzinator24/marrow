@@ -1440,6 +1440,16 @@ pub shareable service Ui {
     /// Denied on `.Server` hooks, dedicated servers, and remote server-pushed mods not verified in
     /// the player's local baseline with `SVC_ERR_DENIED`.
     fn hide_client_message(seq: u64) -> bool
+    /// Leaves the characters `first..=last` out when vanilla draws the scoreboard sidebar in the next
+    /// frame, for example icons that the server puts there and the mod draws itself. The rest of a line
+    /// moves together, and the sidebar keeps the width of the full text. The title and the scores are
+    /// filtered too. Call it in every frame, up to `SIDEBAR_HIDDEN_RANGES_MAX` ranges for all mods
+    /// together. Returns `false` for a range that is not valid or does not fit. Mods still read the full
+    /// lines.
+    ///
+    /// Denied on `.Server` hooks, dedicated servers, and remote server-pushed mods not verified in
+    /// the player's local baseline with `SVC_ERR_DENIED`.
+    fn hide_sidebar_chars(first: u32, last: u32) -> bool
     /// Reads, and with `.Some(position)` first sets, an allowlisted vanilla client option by its
     /// `options.txt` key (for example `fov`, `soundCategory_master`, or `modelPart_cape`). Copies a
     /// UTF-8-boundary-safe prefix of its localized vanilla button caption (such as `"FOV: 90"`) into

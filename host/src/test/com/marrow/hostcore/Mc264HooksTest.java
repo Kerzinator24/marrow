@@ -6089,6 +6089,8 @@ public final class Mc264HooksTest {
 
     private static void testHudPerBarSuppressHooks() throws Exception {
         List<ClassFileHooker.Hook> hudHooks = Mc264Hooks.hooksFor(Mc264Hooks.CLS_HUD, false, false, false);
+        check(hasHudHook(hudHooks, "displayScoreboardSidebar", ClassFileHooker.Point.REDIRECT_INVOKE, "drawSidebarText"),
+            "Hud.displayScoreboardSidebar redirects GuiGraphicsExtractor.text");
         check(hasHudHook(hudHooks, "extractArmor", ClassFileHooker.Point.HEAD_VETO, "onArmorHead"),
             "Hud.extractArmor HEAD_VETO onArmorHead");
         check(hasHudHook(hudHooks, "extractArmor", ClassFileHooker.Point.TAIL, "onArmorTail"),
