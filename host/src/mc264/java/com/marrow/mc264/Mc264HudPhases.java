@@ -43,9 +43,20 @@ import net.minecraft.client.renderer.state.gui.GuiItemRenderState;
 import net.minecraft.client.renderer.state.gui.GuiRenderState;
 import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.client.gui.components.debug.DebugScreenEntries;
+import net.minecraft.client.gui.screens.AlertScreen;
+import net.minecraft.client.gui.screens.BackupConfirmScreen;
 import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.LevelLoadingScreen;
+import net.minecraft.client.gui.screens.LoadingOverlay;
+import net.minecraft.client.gui.screens.NoticeWithLinkScreen;
+import net.minecraft.client.gui.screens.ProgressScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.dialog.DialogScreen;
+import net.minecraft.client.gui.screens.multiplayer.WarningScreen;
+import net.minecraft.client.gui.screens.options.UnsupportedGraphicsWarningScreen;
+import net.minecraft.client.gui.screens.reporting.DiscardReportWarningScreen;
+import net.minecraft.client.gui.screens.worldselection.ConfirmExperimentalFeaturesScreen;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.CommonComponents;
@@ -113,6 +124,21 @@ public final class Mc264HudPhases {
     private static boolean bossbarInsetPushed;
     private static boolean effectsInsetPushed;
     private static boolean subtitlesInsetPushed;
+
+    /** Prompts must never be answered unseen, and {@code ProgressScreen} closes itself from its draw call. */
+    private static final List<Class<? extends Screen>> ALWAYS_DRAWN_SCREENS = List.of(
+        MarrowScreen.class,
+        MarrowPackConsentScreen.class,
+        ConfirmScreen.class,
+        BackupConfirmScreen.class,
+        WarningScreen.class,
+        DiscardReportWarningScreen.class,
+        UnsupportedGraphicsWarningScreen.class,
+        ConfirmExperimentalFeaturesScreen.class,
+        DialogScreen.class,
+        AlertScreen.class,
+        NoticeWithLinkScreen.class,
+        ProgressScreen.class);
 
     // Render-thread sprite alias index (rebuilt lazily when MSPR reloads or on first sprite draw).
     private static volatile boolean spriteIndexDirty = true;
@@ -459,6 +485,52 @@ public final class Mc264HudPhases {
     /** {@code HEAD_VETO} on {@code Hud.extractTitle(GuiGraphicsExtractor)}. */
     public static boolean shouldSuppressTitles() {
         return (activeSuppressMask() & HudPhaseCodec.SUPPRESS_TITLES) != 0;
+    }
+
+    /**
+     * {@code HEAD_VETO} on {@code LoadingOverlay.extractRenderState(GuiGraphicsExtractor)}. A fading overlay also
+     * draws the open screen, so it stays while that is a prompt.
+     */
+    public static boolean shouldSuppressOverlay() {
+        Mc264Adapter ad = Mc264Adapter.activeAdapter();
+        Screen screen = ad != null && ad.client() != null && ad.client().gui != null ? ad.client().gui.screen() : null;
+        return shouldSuppressScreens() && (screen == null || screen instanceof MarrowScreen || isHideableScreen(screen));
+    }
+
+    /** Fails open to vanilla when no mod can draw instead, and while a vanilla child of a Marrow screen is shown. */
+    static boolean shouldSuppressScreens() {
+        Mc264Adapter ad = Mc264Adapter.activeAdapter();
+        return ad != null && !ad.isSuspendedForVanillaChild()
+            && (activeSuppressMask() & HudPhaseCodec.SUPPRESS_SCREEN) != 0
+            && (ad.hostRuntime().activeHooksMask() & HostAbi.HOOK_HUD_2D) != 0L;
+    }
+
+    /** {@code HEAD_VETO} on {@code Screen.extractRenderStateWithTooltipAndSubtitles(GuiGraphicsExtractor)}. */
+    public static boolean shouldSuppressScreen(Screen screen) {
+        return shouldSuppressScreens() && isHideableScreen(screen);
+    }
+
+    static boolean isHideableScreen(Screen screen) {
+        return screen != null && isHideableScreen(screen.getClass());
+    }
+
+    static boolean isHideableScreen(Class<?> screen) {
+        for (Class<?> c : ALWAYS_DRAWN_SCREENS) {
+            if (c.isAssignableFrom(screen)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Returns {@code true} when {@code HOOK_HUD_2D} must run in place of the hidden overlay or screen. */
+    static boolean replacesOpenScreen(Gui gui, boolean renderGui) {
+        if (gui == null) {
+            return false;
+        }
+        return gui.overlay() != null
+            ? gui.overlay() instanceof LoadingOverlay && shouldSuppressOverlay()
+            : renderGui && shouldSuppressScreen(gui.screen());
     }
 
     private static int activeSuppressMask() {

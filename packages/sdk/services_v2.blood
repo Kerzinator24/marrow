@@ -1640,7 +1640,8 @@ pub shareable service Ui {
     /// `HUD_PHASE_POST_*` hooks and preserve vanilla bar Y offsets; `HUD_SUPPRESS_XP` leaves the
     /// jump and locator bars visible; `HUD_SUPPRESS_ATTACK_INDICATOR` hides both crosshair and
     /// hotbar indicators while keeping `Ui.hud_bars().attack_indicator` unchanged. Fails with
-    /// `SVC_ERR_BAD_ARG` on unknown bits.
+    /// `SVC_ERR_BAD_ARG` on unknown bits, and changes nothing and returns `false` for `HUD_SUPPRESS_SCREEN`
+    /// from a mod without `on_hud_2d`, or while the mod is still in `on_init`.
     fn set_hud_suppress(mask: u32) -> bool
     /// Sets this mod slot's vertical HUD inset offset in logical GUI pixels (clamped to
     /// `0..=HUD_INSET_MAX_PX`) for `target` (`HUD_INSET_*`). Combined across active

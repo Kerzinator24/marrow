@@ -610,8 +610,10 @@ pub const HUD_SUPPRESS_XP: u32 = 1u32 << 14u32
 pub const HUD_SUPPRESS_ATTACK_INDICATOR: u32 = 1u32 << 15u32
 /// `Ui.set_hud_suppress` bit: suppress the vanilla title and subtitle (`Hud.extractTitle`). Their timers keep running, and `Ui.client_message_next` still reports them.
 pub const HUD_SUPPRESS_TITLES: u32 = 1u32 << 16u32
+/// `Ui.set_hud_suppress` bit: keep the open vanilla screen or loading overlay open but undrawn, and run `HOOK_HUD_2D` on top so a mod can draw its own version. Needs `on_hud_2d` in the same mod. Input still reaches the screen unless the mod cancels it in `on_input`; the release of a mouse button whose press was cancelled never reaches it. Confirmation prompts and warnings, Marrow screens, and vanilla children opened with `Ui.open_vanilla_screen` stay visible.
+pub const HUD_SUPPRESS_SCREEN: u32 = 1u32 << 17u32
 /// Bitmask of all supported `Ui.set_hud_suppress` bits.
-pub const HUD_SUPPRESS_VALID_MASK: u32 = HUD_SUPPRESS_DEBUG_TEXT | HUD_SUPPRESS_DEBUG_CROSSHAIR | HUD_SUPPRESS_BOSSBAR | HUD_SUPPRESS_SIDEBAR | HUD_SUPPRESS_TEXTURE_OVERLAY | HUD_SUPPRESS_CROSSHAIR | HUD_SUPPRESS_HOTBAR | HUD_SUPPRESS_ALL_VANILLA | HUD_SUPPRESS_INVENTORY_EFFECTS | HUD_SUPPRESS_HEALTH | HUD_SUPPRESS_ARMOR | HUD_SUPPRESS_FOOD | HUD_SUPPRESS_AIR | HUD_SUPPRESS_VEHICLE_HEALTH | HUD_SUPPRESS_XP | HUD_SUPPRESS_ATTACK_INDICATOR | HUD_SUPPRESS_TITLES
+pub const HUD_SUPPRESS_VALID_MASK: u32 = HUD_SUPPRESS_DEBUG_TEXT | HUD_SUPPRESS_DEBUG_CROSSHAIR | HUD_SUPPRESS_BOSSBAR | HUD_SUPPRESS_SIDEBAR | HUD_SUPPRESS_TEXTURE_OVERLAY | HUD_SUPPRESS_CROSSHAIR | HUD_SUPPRESS_HOTBAR | HUD_SUPPRESS_ALL_VANILLA | HUD_SUPPRESS_INVENTORY_EFFECTS | HUD_SUPPRESS_HEALTH | HUD_SUPPRESS_ARMOR | HUD_SUPPRESS_FOOD | HUD_SUPPRESS_AIR | HUD_SUPPRESS_VEHICLE_HEALTH | HUD_SUPPRESS_XP | HUD_SUPPRESS_ATTACK_INDICATOR | HUD_SUPPRESS_TITLES | HUD_SUPPRESS_SCREEN
 
 /// `Ui.set_hud_inset` target: shift vanilla `BossHealthOverlay` downward by `+offset_px`.
 pub const HUD_INSET_BOSSBAR_TOP: u8 = 0u8

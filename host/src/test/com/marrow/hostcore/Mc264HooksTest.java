@@ -6109,6 +6109,13 @@ public final class Mc264HooksTest {
             "Hud.extractVehicleHealth HEAD_VETO shouldSuppressVehicleHealth");
         check(hasHudHook(hudHooks, "extractTitle", ClassFileHooker.Point.HEAD_VETO, "shouldSuppressTitles"),
             "Hud.extractTitle HEAD_VETO shouldSuppressTitles");
+        check(hasHudHook(Mc264Hooks.hooksFor(Mc264Hooks.CLS_LOADING_OVERLAY, false, false, false),
+                "extractRenderState", ClassFileHooker.Point.HEAD_VETO, "shouldSuppressOverlay"),
+            "LoadingOverlay.extractRenderState HEAD_VETO shouldSuppressOverlay");
+        ClassFileHooker.Hook screenVeto = Mc264Hooks.hooksFor(Mc264Hooks.CLS_SCREEN, false, false, false).getFirst();
+        check(hasHudHook(List.of(screenVeto), "extractRenderStateWithTooltipAndSubtitles",
+                ClassFileHooker.Point.HEAD_VETO, "shouldSuppressScreen"),
+            "Screen.extractRenderStateWithTooltipAndSubtitles checks shouldSuppressScreen before the tooltip hook");
         check(hasHudHook(hudHooks, "extractHotbarAndDecorations", ClassFileHooker.Point.HEAD_VETO, "shouldSuppressHotbar"),
             "Hud.extractHotbarAndDecorations keeps shouldSuppressHotbar");
         check(hasHudHook(hudHooks, "extractHotbarAndDecorations", ClassFileHooker.Point.TAIL, "onHotbarDecorationsTail"),
@@ -9583,13 +9590,14 @@ public final class Mc264HooksTest {
             "server does not target MinecartSpawner");
         check(!Mc264Hooks.isTargetClass("net/minecraft/world/entity/vehicle/minecart/MinecartSpawner", false),
             "client does not target MinecartSpawner");
-        check(Mc264Hooks.targetClasses(false, false, false).size() == 266,
-            "expected 266 base client target classes when agent=false, got "
+        check(Mc264Hooks.targetClasses(false, false, false).size() == 267,
+            "expected 267 base client target classes when agent=false, got "
                 + Mc264Hooks.targetClasses(false, false, false).size());
-        check(Mc264Hooks.targetClasses(false, true, false).size() == 267,
-            "expected 267 client target classes when agent=true, headless=false, got "
+        check(Mc264Hooks.targetClasses(false, true, false).size() == 268,
+            "expected 268 client target classes when agent=true, headless=false, got "
                 + Mc264Hooks.targetClasses(false, true, false).size());
-        check(clientTargets.size() == 268, "expected 268 client target classes, got " + clientTargets.size());
+        check(clientTargets.size() == 269, "expected 269 client target classes, got " + clientTargets.size());
+        check(Mc264Hooks.isTargetClass(Mc264Hooks.CLS_LOADING_OVERLAY, false), "client targets LoadingOverlay");
         check(Mc264Hooks.isTargetClass(Mc264Hooks.CLS_TAG_LOADER, true), "server targets TagLoader");
         check(Mc264Hooks.isTargetClass(Mc264Hooks.CLS_TAG_LOADER, false, false, false), "base client targets TagLoader");
         check(Mc264Hooks.hooksFor(Mc264Hooks.CLS_TAG_LOADER, true).stream().anyMatch(hook ->

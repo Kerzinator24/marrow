@@ -120,6 +120,8 @@ test "rt_hud_controls_multimod_quarantine_disconnect_and_denial" {
         nb.ring_routes.client_cmd = cc_addr
         nb.ring_routes.server_cmd = sc_addr
         nb.sim.local_player_selected_slot = 6u32
+        nb.mods.push(cst_make_mod_meta(sb, "hud"))
+        nb.mods[nb.mods.len() - 1u64].hooks_mask = wire.HOOK_HUD_2D
         assert svc_wr_player_selected_slot(nb, 0u64) == 6u32
         rt_slot_put<HostBridge>(bh, move nb)
 
@@ -152,8 +154,8 @@ test "rt_hud_controls_multimod_quarantine_disconnect_and_denial" {
                 assert marrow.Ui.add_client_message("/local-only", marrow.CLIENT_MSG_SYSTEM)
             }
             provide { marrow.Ui = marrow.BmodUiLayer(vb) } {
-                assert marrow.Ui.set_hud_suppress(marrow.HUD_SUPPRESS_DEBUG_TEXT | marrow.HUD_SUPPRESS_SIDEBAR | marrow.HUD_SUPPRESS_DEBUG_CROSSHAIR | marrow.HUD_SUPPRESS_TEXTURE_OVERLAY | marrow.HUD_SUPPRESS_CROSSHAIR | marrow.HUD_SUPPRESS_HOTBAR | marrow.HUD_SUPPRESS_ALL_VANILLA | marrow.HUD_SUPPRESS_INVENTORY_EFFECTS | marrow.HUD_SUPPRESS_ARMOR | marrow.HUD_SUPPRESS_FOOD | marrow.HUD_SUPPRESS_AIR | marrow.HUD_SUPPRESS_VEHICLE_HEALTH | marrow.HUD_SUPPRESS_TITLES | marrow.HUD_SUPPRESS_ATTACK_INDICATOR)
-                assert !marrow.Ui.set_hud_suppress(1u32 << 17u32)
+                assert marrow.Ui.set_hud_suppress(marrow.HUD_SUPPRESS_DEBUG_TEXT | marrow.HUD_SUPPRESS_SIDEBAR | marrow.HUD_SUPPRESS_DEBUG_CROSSHAIR | marrow.HUD_SUPPRESS_TEXTURE_OVERLAY | marrow.HUD_SUPPRESS_CROSSHAIR | marrow.HUD_SUPPRESS_HOTBAR | marrow.HUD_SUPPRESS_ALL_VANILLA | marrow.HUD_SUPPRESS_INVENTORY_EFFECTS | marrow.HUD_SUPPRESS_ARMOR | marrow.HUD_SUPPRESS_FOOD | marrow.HUD_SUPPRESS_AIR | marrow.HUD_SUPPRESS_VEHICLE_HEALTH | marrow.HUD_SUPPRESS_SCREEN | marrow.HUD_SUPPRESS_TITLES | marrow.HUD_SUPPRESS_ATTACK_INDICATOR)
+                assert !marrow.Ui.set_hud_suppress(1u32 << 18u32)
                 assert marrow.Ui.set_hud_inset(marrow.HUD_INSET_BOSSBAR_TOP, 48i32)
                 assert marrow.Ui.set_hud_inset(marrow.HUD_INSET_EFFECTS_TOP, 9999i32)
                 assert marrow.Ui.add_client_message("drop-me", marrow.CLIENT_MSG_ACTIONBAR)
@@ -164,14 +166,14 @@ test "rt_hud_controls_multimod_quarantine_disconnect_and_denial" {
         let slot_a_sup: u32 = marrow.HUD_SUPPRESS_BOSSBAR | marrow.HUD_SUPPRESS_HEALTH | marrow.HUD_SUPPRESS_XP
         assert raw_read_u32(st_addr + MHC1_OFF) == MHC1_MAGIC
         assert raw_read_u32(st_addr + MHC1_OFF + 8u64) == marrow.HUD_SUPPRESS_VALID_MASK
-        assert marrow.HUD_SUPPRESS_VALID_MASK == 0x1FFFFu32
+        assert marrow.HUD_SUPPRESS_VALID_MASK == 0x3FFFFu32
         assert raw_read_u32(st_addr + MHC1_OFF + 12u64) == 48u32
         assert raw_read_u32(st_addr + MHC1_OFF + 16u64) == 2048u32
         assert raw_read_u32(st_addr + MHC1_OFF + 20u64) == 14u32
 
-        // Raw vtable dispatch also rejects unknown bit (1 << 17) without altering MHC1.
+        // Raw vtable dispatch also rejects unknown bit (1 << 18) without altering MHC1.
         let bad_sup: [u8; 4] = [0u8; 4]
-        wire.put_u32_le(mut bad_sup, 0u64, 1u32 << 17u32)
+        wire.put_u32_le(mut bad_sup, 0u64, 1u32 << 18u32)
         sys.SysC.msys_mem_write(in_s, bad_sup)
         assert mrt_svc_dispatch(abi_vtable.SVC_UI, 0u64, sb, marrow.OP_UI_SET_HUD_SUPPRESS, in_s, 4u32, out_s, 1u32) == abi_vtable.SVC_ERR_BAD_ARG
         assert raw_read_u32(st_addr + MHC1_OFF + 8u64) == marrow.HUD_SUPPRESS_VALID_MASK
@@ -182,6 +184,21 @@ test "rt_hud_controls_multimod_quarantine_disconnect_and_denial" {
         rt_hud_ctrl_flush(mut b1)
         assert rt_flush_pending_local_msgs(mut b1) == 1u64
         rt_slot_put<HostBridge>(bh, move b1)
+        assert raw_read_u32(st_addr + MHC1_OFF + 8u64) == slot_a_sup
+
+        // Only a mod that runs HOOK_HUD_2D may hide the open screen.
+        let b2: HostBridge = rt_slot_take<HostBridge>(bh)
+        for hooks in [0u64, wire.HOOK_INPUT] {
+            b2.mods[b2.mods.len() - 1u64].hooks_mask = hooks
+            assert !rt_hud_set_suppress(mut b2, sb, marrow.HUD_SUPPRESS_SCREEN)
+        }
+        assert !rt_hud_set_suppress(mut b2, sb + 1u32, marrow.HUD_SUPPRESS_SCREEN)
+        assert rt_hud_set_suppress(mut b2, sb, marrow.HUD_SUPPRESS_TITLES)
+        assert rt_hud_set_suppress(mut b2, sb, 0u32)
+        b2.mods[b2.mods.len() - 1u64].hooks_mask = wire.HOOK_INPUT | wire.HOOK_HUD_2D
+        assert rt_hud_set_suppress(mut b2, sb, marrow.HUD_SUPPRESS_SCREEN)
+        assert rt_hud_set_suppress(mut b2, sb, 0u32)
+        rt_slot_put<HostBridge>(bh, move b2)
         assert raw_read_u32(st_addr + MHC1_OFF + 8u64) == slot_a_sup
 
         // Unload (reset_bridge_slot_in) and reload (clear_bridge_input_write_range) clear slot B's

@@ -839,6 +839,8 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
     private int sdlKeyStateLen;
     private MemorySegment sdlKeyStateSeg;
     private int physicalMouseButtons;
+    /** Buttons whose press did not reach vanilla, so that the open screen does not see a lone release either. */
+    private int consumedMousePresses;
     private int lastSentRawActions;
     private int lastSentYawBits;
     private int lastSentPitchBits;
@@ -11230,7 +11232,8 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
         int prevPubHudHidden = ad.pubHudHidden;
         ad.publishHudHidden(hudHidden);
         boolean containerOpen = renderGui && Mc264ContainerScreen.isContainerScreenOpen(mc);
-        if (wantHud && !ad.suspendedForVanillaChild && ((renderLevel && !hudHidden) || (renderGui && (ad.marrowScreenOpen || containerOpen)))) {
+        if (wantHud && !ad.suspendedForVanillaChild && ((renderLevel && !hudHidden) || (renderGui && (ad.marrowScreenOpen || containerOpen))
+            || Mc264HudPhases.replacesOpenScreen(gui, renderGui))) {
             ad.syncViewport(mc);
             ad.syncScreenOpenFlag(mc);
             Mc264HudPhases.onBeforeHud2d(ad, mc, gui);
@@ -11500,6 +11503,13 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
         boolean consume = cancelled || wasMarrow || ad.isMarrowScreenActive()
             || ad.isDrawerCursorActive(ad.client)
             || (wasDrawer && action == InputConstants.PRESS && !ad.isScreenOpen(ad.client));
+        int consumedBit = 1 << button;
+        if (action == InputConstants.PRESS) {
+            ad.consumedMousePresses = consume ? ad.consumedMousePresses | consumedBit : ad.consumedMousePresses & ~consumedBit;
+        } else {
+            consume |= (ad.consumedMousePresses & consumedBit) != 0;
+            ad.consumedMousePresses &= ~consumedBit;
+        }
         if (consume) {
             Minecraft mc = ad.client;
             if (mc != null && mc.getFramerateLimitTracker() != null) {

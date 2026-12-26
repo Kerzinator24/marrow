@@ -6,12 +6,27 @@ import com.marrow.hostcore.HudPhaseCodec;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import net.minecraft.client.AttackIndicatorStatus;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.contextualbar.ContextualBar;
 import net.minecraft.client.gui.contextualbar.ExperienceBar;
 import net.minecraft.client.gui.contextualbar.LocatorBar;
+import net.minecraft.client.gui.screens.AlertScreen;
+import net.minecraft.client.gui.screens.BackupConfirmScreen;
+import net.minecraft.client.gui.screens.ConfirmLinkScreen;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.NoticeWithLinkScreen;
+import net.minecraft.client.gui.screens.ProgressScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.dialog.DialogScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.gui.screens.multiplayer.CodeOfConductScreen;
+import net.minecraft.client.gui.screens.multiplayer.SafetyScreen;
+import net.minecraft.client.gui.screens.options.UnsupportedGraphicsWarningScreen;
+import net.minecraft.client.gui.screens.reporting.DiscardReportWarningScreen;
+import net.minecraft.client.gui.screens.worldselection.ConfirmExperimentalFeaturesScreen;
 
 /**
  * Unit tests for Pillar N PR 2 (GAP-EXP-01..03): {@link Mc264FrameReadback} crop/downsample/flip,
@@ -84,12 +99,22 @@ public final class Mc264PillarNPr2Test {
             | HudPhaseCodec.SUPPRESS_ATTACK_INDICATOR;
         checkEq(0, barBits & 0x1FF, "per-bar bits disjoint from bits 0..8");
         checkEq(barBits, HudPhaseCodec.SUPPRESS_VALID_MASK & barBits, "per-bar bits in valid mask");
-        checkEq(0x1FFFF, HudPhaseCodec.SUPPRESS_VALID_MASK, "SUPPRESS_VALID_MASK == 0x1FFFF");
-        checkEq(0, HudPhaseCodec.SUPPRESS_VALID_MASK & (1 << 17), "bit 17 not in valid mask");
+        checkEq(0x3FFFF, HudPhaseCodec.SUPPRESS_VALID_MASK, "SUPPRESS_VALID_MASK == 0x3FFFF");
+        checkEq(0, HudPhaseCodec.SUPPRESS_VALID_MASK & (1 << 18), "bit 18 not in valid mask");
 
         // No active adapter: all per-bar suppress checks and HEAD_VETO hooks fail open to vanilla (false).
         check(!Mc264HudPhases.shouldSuppressHealth(), "no adapter: health not suppressed");
         check(!Mc264HudPhases.shouldSuppressTitles(), "no adapter: titles not suppressed");
+        check(!Mc264HudPhases.shouldSuppressScreens(), "no adapter: screens not suppressed");
+        check(!Mc264HudPhases.isHideableScreen((Screen) null), "no screen to hide");
+        check(Mc264HudPhases.isHideableScreen(InventoryScreen.class), "container screens can be hidden");
+        check(Mc264HudPhases.isHideableScreen(ConnectScreen.class), "the connecting screen can be hidden");
+        for (Class<?> prompt : List.of(ConfirmLinkScreen.class, SafetyScreen.class, CodeOfConductScreen.class,
+            BackupConfirmScreen.class, DiscardReportWarningScreen.class, UnsupportedGraphicsWarningScreen.class,
+            ConfirmExperimentalFeaturesScreen.class, DialogScreen.class, AlertScreen.class,
+            NoticeWithLinkScreen.class, ProgressScreen.class, MarrowScreen.class, MarrowPackConsentScreen.class)) {
+            check(!Mc264HudPhases.isHideableScreen(prompt), prompt.getSimpleName() + " is always drawn");
+        }
         check(!Mc264HudPhases.shouldSuppressArmor(), "no adapter: armor not suppressed");
         check(!Mc264HudPhases.shouldSuppressFood(), "no adapter: food not suppressed");
         check(!Mc264HudPhases.shouldSuppressAir(), "no adapter: air not suppressed");

@@ -347,6 +347,11 @@ pub fn rt_hud_set_suppress(mut b: HostBridge, mod_slot: u32, mask: u32) -> bool 
     if mod_slot >= MAX_MOD_SLOTS || (mask & (~marrow.HUD_SUPPRESS_VALID_MASK)) != 0u32 {
         return false
     }
+    // A mod that cannot draw a replacement must not blank the screen.
+    if (mask & marrow.HUD_SUPPRESS_SCREEN) != 0u32 {
+        let .Some(mi) = svc_find_mod_meta_idx(b.mods, mod_slot) else { return false }
+        if (b.mods[mi].hooks_mask & wire.HOOK_HUD_2D) == 0u64 { return false }
+    }
     let idx: u64 = mod_slot.to_u64()
     if b.hud_phase.slot_suppress[idx] != mask {
         b.hud_phase.slot_suppress[idx] = mask
