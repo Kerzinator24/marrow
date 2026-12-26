@@ -1920,6 +1920,17 @@ pub shareable service Ui {
     /// Opens a vanilla child screen (`VANILLA_SCREEN_*`) with the active `MarrowScreen` suspended
     /// as its parent so closing it returns cleanly to the mod screen.
     fn open_vanilla_screen(kind: u8) -> bool
+    /// Joins a server, leaves the world, or quits the game (`CLIENT_SESSION_*`), like the vanilla buttons
+    /// do. `address` is empty except for `CLIENT_SESSION_CONNECT`. Returns whether the request was queued;
+    /// it runs on the client thread after the current frame. Only one request is queued at a time.
+    ///
+    /// Connecting shows vanilla's connecting screen and uses the resource pack choice saved for that
+    /// server. It needs the client to be outside of any world, so disconnect first. Returns `false`
+    /// without acting while the simulation is not live.
+    ///
+    /// Also needs `.InputWrite`. Denied with `SVC_ERR_DENIED` on `.Server` hooks, dedicated servers,
+    /// disabled or quarantined mods, and mods the connected server pushed that are not installed locally.
+    fn client_session(action: u8, address: str) -> bool
     /// Enables or disables host-side drag-and-drop installation of `.marrow`/`.clot` files onto the
     /// active `MarrowScreen` (always gated by vanilla `ConfirmScreen`; host paths never reach mods).
     fn set_accept_mod_drop(enabled: bool) -> bool

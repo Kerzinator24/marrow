@@ -80,6 +80,12 @@ public final class ScreenMetaCodec {
     public static final int ACT_OPEN_VANILLA_SCREEN = 8;
     public static final int ACT_SET_ACCEPT_MOD_DROP = 9;
     public static final int ACT_REQUEST_CURSOR = 10;
+    public static final int ACT_CLIENT_SESSION = 11;
+
+    public static final int SESSION_CONNECT = 0;
+    public static final int SESSION_DISCONNECT = 1;
+    public static final int SESSION_QUIT = 2;
+    public static final int SESSION_MAX_ADDRESS_BYTES = 255;
 
     public static final int TARGET_TITLE = 0;
     public static final int TARGET_PAUSE = 1;
@@ -385,6 +391,18 @@ public final class ScreenMetaCodec {
                 }
                 if (bb.hasRemaining()) yield null;
                 yield new ScreenAction(kind, ownerSlot, 0L, arg, "", null);
+            }
+            case ACT_CLIENT_SESSION -> {
+                if (bb.remaining() < 4) yield null;
+                int action = bb.get() & 0xFF;
+                if (bb.get() != 0 || bb.getShort() != 0) yield null;
+                String address = readStr(bb, SESSION_MAX_ADDRESS_BYTES);
+                if (address == null || bb.hasRemaining() || action > SESSION_QUIT
+                    || address.isEmpty() == (action == SESSION_CONNECT)
+                    || address.chars().anyMatch(c -> c <= 0x20 || c >= 0x7F)) {
+                    yield null;
+                }
+                yield new ScreenAction(kind, ownerSlot, 0L, action, address, null);
             }
             case ACT_OPEN_VANILLA_SCREEN, ACT_SET_ACCEPT_MOD_DROP, ACT_REQUEST_CURSOR -> {
                 if (bb.remaining() != 4) yield null;

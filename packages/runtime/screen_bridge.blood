@@ -54,6 +54,8 @@ pub const MSA1_OPEN_VANILLA_SCREEN: u16 = 8u16
 pub const MSA1_SET_ACCEPT_MOD_DROP: u16 = 9u16
 /// `MSA1` action: request a `CURSOR_*` pointer shape on the active `MarrowScreen`.
 pub const MSA1_REQUEST_CURSOR: u16 = 10u16
+/// `MSA1` action: run a `CLIENT_SESSION_*` request.
+pub const MSA1_CLIENT_SESSION: u16 = 11u16
 
 /// Little-endian `"MSN1"` magic (`0x314E534D`).
 pub const MSN1_MAGIC: u32 = 0x314E_534Du32
@@ -304,6 +306,29 @@ priv fn rt_msa_enqueue(mut st: ScreenMetaState, move rec: Vec<u8>) -> bool {
     true
 }
 
+/// Returns `true` while a client session request waits for the host.
+priv fn rt_msa_has_client_session(st: ScreenMetaState) -> bool {
+    for i in 0u64..st.pending_actions.len() {
+        if wire.get_u16_le(st.pending_actions[i].view_of(), 6u64) == MSA1_CLIENT_SESSION {
+            return true
+        }
+    }
+    false
+}
+
+/// Drops the client session requests of `owner_slot` that the host has not taken yet.
+priv fn rt_msa_drop_client_session(mut st: ScreenMetaState, owner_slot: u32) {
+    let i: u64 = 0u64
+    while i < st.pending_actions.len() {
+        let rec: [u8] = st.pending_actions[i].view_of()
+        if wire.get_u16_le(rec, 6u64) == MSA1_CLIENT_SESSION && wire.get_u32_le(rec, 8u64) == owner_slot {
+            try { let _ = st.pending_actions.remove(i)? } catch { std.NotFound { .. } => () }
+        } else {
+            i += 1u64
+        }
+    }
+}
+
 priv fn rt_msa_header(kind: u16, owner_slot: u32, extra_cap: u64) -> prim.ByteWriter {
     let w: prim.ByteWriter = prim.ByteWriter.with_capacity(12u64 + extra_cap)
     w.push_u32_le(MSA1_MAGIC)
@@ -366,6 +391,7 @@ pub fn rt_screen_meta_clear_slot(mut b: HostBridge, slot: u32) {
     }
     let slot_hash: u64 = rt_open_menu_resolve_mod_hash(b, slot)
     let had: bool = false
+    rt_msa_drop_client_session(mut b.screen_meta, slot)
     let i: u64 = 0u64
     while i < b.screen_meta.menu_buttons.len() {
         if b.screen_meta.menu_buttons[i].owner_slot == slot {
@@ -1683,13 +1709,13 @@ priv fn rt_resolve_open_mod_config(mut b: HostBridge, caller_slot: u32, mod_id: 
     }
 }
 
-/// Returns `true` when `op` is one of the 15 additive `Ui` screen-lifecycle/menu/host-action opcodes.
+/// Returns `true` when `op` is one of the 16 additive `Ui` screen-lifecycle/menu/host-action opcodes.
 @budget(max_heap_allocs: 0)
 priv fn is_ui_screen_meta_op(op: u32) -> bool {
-    op >= marrow.OP_UI_OPEN_LOCAL_SCREEN_EX && op <= marrow.OP_UI_REQUEST_CURSOR
+    (op >= marrow.OP_UI_OPEN_LOCAL_SCREEN_EX && op <= marrow.OP_UI_REQUEST_CURSOR) || op == marrow.OP_UI_CLIENT_SESSION
 }
 
-/// Dispatches the 15 additive `Ui` screen-lifecycle, menu-button, and safe host-action opcodes.
+/// Dispatches the 16 additive `Ui` screen-lifecycle, menu-button, and safe host-action opcodes.
 priv fn svc_dispatch_ui_screen_meta(
     bh: u64,
     mod_slot: u32,
@@ -2005,6 +2031,40 @@ priv fn svc_dispatch_ui_screen_meta(
             && rt_allow_host_action(mut b_sl[0u64])
             && rt_msa_enqueue(mut b_sl[0u64].screen_meta, rt_msa_encode_u8(MSA1_OPEN_VANILLA_SCREEN, mod_slot, kind))
         rt_box_put<HostBridge>(bh, move b_bx)
+        return svc_reply_bool(out_ptr, out_cap, ok)
+    }
+    if op == marrow.OP_UI_CLIENT_SESSION {
+        let b_bx: std.Box<HostBridge> = rt_box_take<HostBridge>(bh)
+        let b_sl: [HostBridge] = std.Box.view_of_mut<HostBridge>(mut b_bx)
+        let inactive: bool = match svc_find_mod_meta_idx(b_sl[0u64].mods, mod_slot) {
+            .Some(mi) => !b_sl[0u64].mods[mi].enabled || b_sl[0u64].mods[mi].quarantined,
+            .None => false,
+        }
+        let denied: bool = b_sl[0u64].is_server_hook
+            || svc_recipes_is_dedicated_server(b_sl[0u64])
+            || inactive
+            || rt_is_remote_pushed_mod_slot(b_sl[0u64], mod_slot)
+        let sim_mode: u8 = b_sl[0u64].sim_cmd_mode
+        let sink_h: u64 = b_sl[0u64].sim_sink_handle
+        rt_box_put<HostBridge>(bh, move b_bx)
+        if denied { return abi_vtable.SVC_ERR_DENIED }
+        if in_bytes.len() < 8u64 || wire.get_u32_le(in_bytes, 0u64) > 0xFFu32 { return abi_vtable.SVC_ERR_BAD_ARG }
+        let action: u8 = in_bytes[0u64]
+        let r: prim.ByteReader = prim.ByteReader.new(in_bytes[4u64..in_bytes.len()])
+        let .Some(address) = svc_take_str(mut r) else { return abi_vtable.SVC_ERR_BAD_ARG }
+        if r.remaining() != 0u64 || !marrow.is_valid_client_session(action, address) { return abi_vtable.SVC_ERR_BAD_ARG }
+        if out_cap < 1u32 { return abi_vtable.SVC_ERR_TOO_SMALL }
+        if out_ptr == 0u64 { return abi_vtable.SVC_ERR_BAD_ARG }
+        if sim_mode != SIM_CMD_LIVE {
+            rt_sim_sink_note_suppressed(sink_h)
+            return svc_reply_bool(out_ptr, out_cap, false)
+        }
+        let q_bx: std.Box<HostBridge> = rt_box_take<HostBridge>(bh)
+        let q_sl: [HostBridge] = std.Box.view_of_mut<HostBridge>(mut q_bx)
+        let ok: bool = !rt_msa_has_client_session(q_sl[0u64].screen_meta)
+            && rt_allow_host_action(mut q_sl[0u64])
+            && rt_msa_enqueue(mut q_sl[0u64].screen_meta, rt_msa_encode_u8_str(MSA1_CLIENT_SESSION, mod_slot, action, address))
+        rt_box_put<HostBridge>(bh, move q_bx)
         return svc_reply_bool(out_ptr, out_cap, ok)
     }
     if op == marrow.OP_UI_SET_ACCEPT_MOD_DROP {

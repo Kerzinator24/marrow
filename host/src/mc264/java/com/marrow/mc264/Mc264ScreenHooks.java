@@ -452,6 +452,8 @@ public final class Mc264ScreenHooks {
                 case ScreenMetaCodec.ACT_CONFIRM_OPEN_URL -> handleConfirmOpenUrl(mc, ad, rt, act.text());
                 case ScreenMetaCodec.ACT_OPEN_KNOWN_FOLDER -> handleOpenKnownFolder(mc, rt, act.byteArg(), act.text());
                 case ScreenMetaCodec.ACT_OPEN_VANILLA_SCREEN -> handleOpenVanillaScreen(mc, ad, act.byteArg());
+                case ScreenMetaCodec.ACT_CLIENT_SESSION ->
+                    Mc264ClientSession.handle(mc, rt, act.byteArg(), act.text());
                 case ScreenMetaCodec.ACT_SET_ACCEPT_MOD_DROP -> acceptModDrop = act.byteArg() != 0;
                 case ScreenMetaCodec.ACT_REQUEST_CURSOR -> {
                     if (act.byteArg() >= 0 && act.byteArg() <= ScreenMetaCodec.CURSOR_RESIZE_ALL) {

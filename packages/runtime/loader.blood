@@ -12048,6 +12048,11 @@ priv fn svc_dispatch_with_handles_aux_raw(
     if svc_id == abi_vtable.SVC_UI && (op == marrow.OP_UI_CLIENT_TEXT || op == marrow.OP_UI_SCOREBOARD) {
         return rt_dispatch_ui_client_text(bh, op, granted_caps, mod_slot, in_ptr, in_len, out_ptr, out_cap)
     }
+    if svc_id == abi_vtable.SVC_UI && op == marrow.OP_UI_CLIENT_SESSION && (granted_caps & abi_vtable.SVC_BIT_INPUT_WRITE) == 0u64 {
+        if bh == 0u64 { return abi_vtable.SVC_ERR_UNSUPPORTED }
+        note_denied_service(bh, mod_slot, abi_vtable.SVC_INPUT_WRITE)
+        return abi_vtable.SVC_ERR_DENIED
+    }
     if svc_id == abi_vtable.SVC_UI && op == marrow.OP_UI_HIDE_CLIENT_MESSAGE {
         return rt_dispatch_ui_hide_client_message(bh, mod_slot, in_ptr, in_len, out_ptr, out_cap)
     }

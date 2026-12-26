@@ -3788,6 +3788,21 @@ public final class HostCoreRuntimeTest {
         setUrl.putInt(u.length).put(u);
         ScreenMetaCodec.ScreenAction act = ScreenMetaCodec.decodeAction(setUrl.array(), setUrl.position());
         check(act != null && act.kind() == ScreenMetaCodec.ACT_CONFIRM_OPEN_URL && act.ownerSlot() == 3, "msa1: url ok");
+        ByteBuffer session = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
+        session.putInt(ScreenMetaCodec.MSA1_MAGIC).putShort((short) 1).putShort((short) ScreenMetaCodec.ACT_CLIENT_SESSION).putInt(3);
+        session.putInt(ScreenMetaCodec.SESSION_CONNECT).putInt(9).put("localhost".getBytes(StandardCharsets.UTF_8));
+        act = ScreenMetaCodec.decodeAction(session.array(), session.position());
+        check(act != null && act.byteArg() == ScreenMetaCodec.SESSION_CONNECT && act.text().equals("localhost"), "msa1: session ok");
+        session.put(12, (byte) ScreenMetaCodec.SESSION_QUIT);
+        check(ScreenMetaCodec.decodeAction(session.array(), session.position()) == null, "msa1: quit takes no address");
+        session.put(12, (byte) 3);
+        check(ScreenMetaCodec.decodeAction(session.array(), session.position()) == null, "msa1: unknown session action");
+        session.put(12, (byte) ScreenMetaCodec.SESSION_CONNECT).put(13, (byte) 1);
+        check(ScreenMetaCodec.decodeAction(session.array(), session.position()) == null, "msa1: reserved byte");
+        session.put(13, (byte) 0).put(20, (byte) '\n');
+        check(ScreenMetaCodec.decodeAction(session.array(), session.position()) == null, "msa1: control byte");
+        session.put(12, (byte) ScreenMetaCodec.SESSION_CONNECT).putInt(16, 0);
+        check(ScreenMetaCodec.decodeAction(session.array(), 20) == null, "msa1: connect needs an address");
         for (int kind : new int[] {ScreenMetaCodec.VANILLA_LANGUAGE, ScreenMetaCodec.VANILLA_RESOURCE_PACKS, ScreenMetaCodec.VANILLA_ADVANCEMENTS}) {
             ByteBuffer open = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
             open.putInt(ScreenMetaCodec.MSA1_MAGIC).putShort((short) 1).putShort((short) ScreenMetaCodec.ACT_OPEN_VANILLA_SCREEN).putInt(3).putInt(kind);
@@ -17132,7 +17147,10 @@ public final class HostCoreRuntimeTest {
         check(VersionPolicy.checkClotCompat("prev-776.clot",
             new VersionPolicy.ClotMeta(HostAbi.MC_26_4_1, 4, 3, 1, 0x41DEF395EA9B8187L, 0L, 5141, "0.3.14"),
             HostAbi.MC_26_4_1, true).ok(), "i1201: prior 776-op SDK_SCHEMA_HASH stays compatible");
-        check(VersionPolicy.compatibleSdkSchemaHashes().length >= 159, "i1201: at least 159 compatible ABI v4 hashes");
+        check(VersionPolicy.checkClotCompat("prev-777.clot",
+            new VersionPolicy.ClotMeta(HostAbi.MC_26_4_1, 4, 3, 1, 0xFF541E69427F3C2BL, 0L, 5141, "0.3.14"),
+            HostAbi.MC_26_4_1, true).ok(), "client_session: prior 777-op SDK_SCHEMA_HASH stays compatible");
+        check(VersionPolicy.compatibleSdkSchemaHashes().length >= 160, "client_session: at least 160 compatible ABI v4 hashes");
         checkEq(44, HostQueryCodec.OP_CLIENT_TEXT, "i1179: HostQueryCodec.OP_CLIENT_TEXT == 44");
         checkEq(45, HostQueryCodec.OP_HIDE_CLIENT_MESSAGE, "i1180: HostQueryCodec.OP_HIDE_CLIENT_MESSAGE == 45");
         checkEq(46, HostQueryCodec.OP_SCOREBOARD, "i1181: HostQueryCodec.OP_SCOREBOARD == 46");

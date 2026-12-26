@@ -342,3 +342,29 @@ test "open_vanilla_screen_covers_every_child_screen" {
         std.sync.Shared.release_mutex(move s)
     }
 }
+
+test "client_session_validates_and_records_requests" {
+    let s: std.sync.Shared<std.sync.Mutex<SimState>> = sim_new()
+    provide { SimHost(s) } {
+        assert Ui.client_session(CLIENT_SESSION_CONNECT, "play.example.com:25566")
+        assert Ui.client_session(CLIENT_SESSION_DISCONNECT, "")
+        assert Ui.client_session(CLIENT_SESSION_QUIT, "")
+        assert !Ui.client_session(CLIENT_SESSION_CONNECT, "")
+        assert !Ui.client_session(CLIENT_SESSION_CONNECT, "bad host")
+        assert !Ui.client_session(CLIENT_SESSION_DISCONNECT, "play.example.com")
+        assert !Ui.client_session(CLIENT_SESSION_QUIT, "play.example.com")
+        assert !Ui.client_session(3u8, "")
+        let long: Vec<u8> = Vec.filled<u8>(CLIENT_SESSION_MAX_ADDRESS_BYTES + 1u64, 97u8)
+        assert !Ui.client_session(CLIENT_SESSION_CONNECT, std.text.from_utf8_lossy(long.view_of()))
+    }
+    std.sync.Shared.with_mutex<SimState, ()>(s, |mut st: SimState| -> () {
+        assert st.screen_meta.client_sessions.len() == 3u64
+        assert st.screen_meta.client_sessions[0u64].0 == CLIENT_SESSION_CONNECT
+        assert st.screen_meta.client_sessions[0u64].1 == "play.example.com:25566"
+        st.host_caps_mask = abi_vtable.SVC_BIT_UI
+    })
+    provide { SimHost(s) } {
+        assert !Ui.client_session(CLIENT_SESSION_QUIT, "")
+    }
+    std.sync.Shared.release_mutex(move s)
+}

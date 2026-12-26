@@ -218,6 +218,30 @@ public final class ClientTextTest {
         }
         check(resolveGuardsDispatch, "Mc264TooltipBridge.resolve checks isRuntimeDispatchActive");
 
+        // Ui.client_session (Mc264ClientSession) uses vanilla's own join, leave and quit paths only.
+        Set<String> sessionCalls = new HashSet<>();
+        try (DirectoryStream<Path> classes = Files.newDirectoryStream(dir, "Mc264ClientSession*.class")) {
+            for (Path file : classes) {
+                for (MethodModel method : ClassFile.of().parse(Files.readAllBytes(file)).methods()) {
+                    method.code().ifPresent(code -> {
+                        for (CodeElement element : code) {
+                            if (element instanceof InvokeInstruction call) {
+                                sessionCalls.add(call.owner().asInternalName() + "." + call.name().stringValue());
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        for (String vanilla : List.of("net/minecraft/client/gui/screens/ConnectScreen.startConnecting",
+            "net/minecraft/client/Minecraft.disconnectFromWorld", "net/minecraft/client/Minecraft.stop")) {
+            check(sessionCalls.contains(vanilla), "Mc264ClientSession calls " + vanilla);
+        }
+        for (String call : sessionCalls) {
+            check(!call.startsWith("java/lang/reflect/") && !call.equals("java/lang/System.exit")
+                && !call.equals("java/lang/Runtime.halt"), "Mc264ClientSession uses no reflection or hard exit: " + call);
+        }
+
         // Security, allowlist, and zero-reflection bytecode audit for Ui.client_option (Mc264ClientOptions).
         Set<String> optCalls = new HashSet<>();
         Set<String> optFieldRefs = new HashSet<>();
